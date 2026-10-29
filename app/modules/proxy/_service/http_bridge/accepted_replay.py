@@ -65,23 +65,17 @@ def _websocket_accepted_replay_candidate(
 
     Mirrors the fresh-replay rules of the pre-created path: a single pending
     request with its body retained, no replay consumed yet, a send boundary on
-    the direct websocket transport, no finite ``sequence_number`` forwarded
-    downstream, and either no anchor or a retry-safe fresh payload. The fresh
-    payload replaces the anchored body only when the owner-switch prep proves
+    the direct websocket transport, and either no anchor or a retry-safe fresh
+    payload. The fresh payload replaces the anchored body only when the owner-switch prep proves
     the move safe (proxy-injected anchor, account-neutral body); otherwise the
     anchored body is re-sent to the owner that accepted it, which the terminal
     proved produced nothing.
 
-    The sequence guard is the direct websocket surface's existing contract
-    (openspec: "Direct WebSocket replay never mixes numeric response
-    sequences"): a fresh upstream generation restarts its counter, so once a
-    sequenced prelude frame reached the client the terminal is finalized and
-    surfaced unchanged instead of being replayed. The HTTP bridge never
-    records a downstream watermark, so its behaviour is unaffected.
+    An explicit output-free capacity terminal may recover a sequenced prelude.
+    Staging enables downstream resequencing for that replay only; ambiguous
+    transport closes keep the separate sequence guard in support.py.
     """
     if has_other_pending_requests:
-        return False
-    if request_state.last_downstream_sequence_number is not None:
         return False
     if not _websocket_request_is_accepted_lifecycle_only(request_state):
         return False
@@ -311,6 +305,12 @@ async def _stage_websocket_request_state_for_replay(
     if accepted:
         if create_gate is not None and not await _claim_websocket_replay_create_gate(request_state, create_gate):
             return False
+        if (
+            surface == "websocket"
+            and trigger == "capacity_error"
+            and request_state.last_downstream_sequence_number is not None
+        ):
+            request_state.resequence_capacity_replay = True
         request_state.replay_downstream_response_id = (
             request_state.replay_downstream_response_id or request_state.response_id
         )

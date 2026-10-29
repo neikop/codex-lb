@@ -1303,6 +1303,9 @@ class _WebSocketRequestState:
     client_ip: str | None = None
     downstream_visible: bool = False
     last_downstream_sequence_number: int | None = None
+    # Only explicit output-free capacity replay may continue a sequenced
+    # lifecycle. Replacement events use the successfully delivered watermark.
+    resequence_capacity_replay: bool = False
     # Confirmed pre-dispatch account-route failures must not mutate account
     # health while this request's API-key reservation is still live. The
     # account objects are keyed by id so repeated connect attempts cannot
@@ -1804,10 +1807,9 @@ def _websocket_request_is_accepted_lifecycle_only(request_state: _WebSocketReque
 
     This predicate describes the upstream lifecycle only. Downstream sequence
     exposure (``last_downstream_sequence_number``) is judged by the callers:
-    ``_websocket_request_can_replay_before_visible_output`` and the accepted
-    capacity classifier both keep refusing a sequenced request, so the direct
-    websocket surface never replays after a finite ``sequence_number`` frame
-    was forwarded.
+    ``_websocket_request_can_replay_before_visible_output`` still refuses a
+    sequenced transport-close replay. Explicit output-free capacity terminals
+    may instead replay with downstream sequence translation.
     """
     if request_state.response_id is None or request_state.awaiting_response_created:
         return False
