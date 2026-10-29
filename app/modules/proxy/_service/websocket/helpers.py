@@ -649,9 +649,9 @@ def _websocket_accepted_replay_may_exclude_account(request_state: "_WebSocketReq
     reconnects without an exclusion, as the created-only transport-close replay
     did before accepted replays existed: sticky selection then re-resolves the
     owner, or moves a soft row through the health penalty the failing account
-    receives. Only accepted lifecycles decide with this predicate; the
-    pre-created owner-switch branch keeps the pin-only predicate it already
-    used.
+    receives. Pre-created capacity retries also use this predicate so an
+    explicit exclusion cannot strand a hard sticky owner. The anchored
+    pre-created owner-switch branch retains its existing pin-only predicate.
     """
     if _websocket_affinity_may_resolve_hard_owner(request_state.affinity_policy):
         return False
