@@ -1,0 +1,2 @@
+- [x] Recognize a metadata-only accepted HTTP bridge turn on explicit capacity rejection.
+- [x] Verify account rotation and the original replay guards with route tests.

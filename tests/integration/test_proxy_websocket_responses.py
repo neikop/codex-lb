@@ -13856,11 +13856,17 @@ def _ws_event(payload: dict[str, object]) -> _FakeUpstreamMessage:
     return _FakeUpstreamMessage("text", text=json.dumps(payload, separators=(",", ":")))
 
 
-def _accepted_output_free_prelude(response_id: str) -> list[_FakeUpstreamMessage]:
+def _accepted_output_free_prelude(response_id: str, *, sequenced: bool = False) -> list[_FakeUpstreamMessage]:
     """Upstream ACCEPTED the turn: created + in_progress, still no output."""
     return [
-        _ws_event({"type": "response.created", "response": {"id": response_id, "status": "in_progress"}}),
-        _ws_event({"type": "response.in_progress", "response": {"id": response_id, "status": "in_progress"}}),
+        _ws_event(
+            {
+                "type": event_type,
+                "response": {"id": response_id, "status": "in_progress"},
+                **({"sequence_number": sequence} if sequenced else {}),
+            }
+        )
+        for sequence, event_type in enumerate(("response.created", "response.in_progress"))
     ]
 
 
@@ -14041,7 +14047,16 @@ class _TwoAccountWebSocketFailover:
                 )
                 return None, None
             failover.connect_accounts.append(selected_account_id)
-            return SimpleNamespace(id=selected_account_id), failover.upstreams_by_account[selected_account_id].popleft()
+            return Account(
+                id=selected_account_id,
+                email=f"{selected_account_id}@example.com",
+                plan_type="plus",
+                status=AccountStatus.ACTIVE,
+                access_token_encrypted=b"access",
+                refresh_token_encrypted=b"refresh",
+                id_token_encrypted=b"id",
+                last_refresh=proxy_module.utcnow(),
+            ), failover.upstreams_by_account[selected_account_id].popleft()
 
         async def spy_handle_stream_error(self, account, error, code, http_status=None):
             failover.stream_errors.append((account.id, code))
@@ -14303,37 +14318,192 @@ def _sequenced_accepted_capacity_failure_upstream(response_id: str) -> _Sequence
     )
 
 
-def test_backend_responses_websocket_sequenced_accepted_capacity_error_is_not_replayed(
+@pytest.mark.parametrize("initial_progress", [True, False])
+@pytest.mark.parametrize("recovery_sequences", [True, False])
+@pytest.mark.parametrize("terminal_type", ["error", "response.failed"])
+def test_backend_responses_websocket_sequenced_capacity_rotates_with_one_lifecycle(
     app_instance,
     monkeypatch,
+    initial_progress,
+    recovery_sequences,
+    terminal_type,
 ):
-    """#2127 round 4 P2-B: native Codex frames carry ``sequence_number``. Once
-    created(0) and in_progress(1) reached the client, the existing requirement
-    "Direct WebSocket replay never mixes numeric response sequences" (scenario
-    "Sequenced retryable terminal event is not replayed") governs: the
-    accepted capacity terminal is finalized and surfaced unchanged on the
-    single connect, exactly as on ``main``; the accepted-lifecycle replay does
-    not widen that contract."""
-    first_upstream = _sequenced_accepted_capacity_failure_upstream("resp_ws_seq_accepted_failed")
-    recovered_upstream = _recovered_upstream("resp_ws_seq_accepted_unused")
-    failover = _TwoAccountWebSocketFailover(first_upstream, recovered_upstream)
+    first_id = "resp_ws_seq_capacity_failed"
+    error = {
+        "type": "service_unavailable_error",
+        "code": "model_at_capacity",
+        "message": "Selected model is at capacity. Please try a different model.",
+    }
+    terminal: dict[str, object] = (
+        {"type": "error", "error": error}
+        if terminal_type == "error"
+        else {
+            "type": "response.failed",
+            "response": {
+                "id": first_id,
+                "status": "failed",
+                "output": [],
+                "error": error,
+                "usage": {"output_tokens": 0},
+            },
+        }
+    )
+    first_upstream = _SequencedUpstreamWebSocket(
+        [],
+        deferred_message_batches=[
+            [
+                _sequenced_ws_event({"type": "response.created", "response": {"id": first_id}}, 7),
+                *(
+                    [_sequenced_ws_event({"type": "response.in_progress", "response": {"id": first_id}}, 8)]
+                    if initial_progress
+                    else []
+                ),
+                _sequenced_ws_event(terminal, 9),
+            ]
+        ],
+    )
+    recovered_id = "resp_ws_seq_capacity_recovered"
+    recovery_events: list[dict[str, object]] = [
+        {"type": "response.created", "response": {"id": recovered_id}},
+        {"type": "response.in_progress", "response": {"id": recovered_id}},
+        {"type": "response.output_text.delta", "response_id": recovered_id, "delta": "OK"},
+        {"type": "response.completed", "response": {"id": recovered_id, "status": "completed"}},
+    ]
+    recovered = _SequencedUpstreamWebSocket(
+        [],
+        deferred_message_batches=[
+            [
+                _sequenced_ws_event(event, i) if recovery_sequences else _ws_event(event)
+                for i, event in enumerate(recovery_events)
+            ]
+        ],
+    )
+    failover = _TwoAccountWebSocketFailover(first_upstream, recovered)
     failover.install(monkeypatch)
 
     events, disconnect = failover.run(app_instance)
 
-    assert disconnect is None, f"unexpected disconnect code={disconnect.code}"
-    assert [(event["type"], event["sequence_number"]) for event in events] == [
-        ("response.created", 0),
-        ("response.in_progress", 1),
-        ("error", 2),
+    assert _assert_ws_single_response_lifecycle_completed(events, disconnect) == first_id
+    assert [event["type"] for event in events] == [
+        "response.created",
+        "response.in_progress",
+        "response.output_text.delta",
+        "response.completed",
     ]
-    assert events[0]["response"]["id"] == "resp_ws_seq_accepted_failed"
+    assert [event["sequence_number"] for event in events] == [7, 8, 9, 10]
+    assert events[2]["response_id"] == first_id
+    failover.assert_retried_on_another_account()
+    assert len(first_upstream.sent_text) == len(recovered.sent_text) == 1
+    assert len(failover.request_logs) == 1
+    assert failover.request_logs[0]["status"] == "success"
+
+
+def test_backend_responses_websocket_sequenced_capacity_retry_is_bounded(app_instance, monkeypatch):
+    first = _sequenced_accepted_capacity_failure_upstream("resp_capacity_first")
+    second = _sequenced_accepted_capacity_failure_upstream("resp_capacity_second")
+    failover = _TwoAccountWebSocketFailover(first, second)
+    failover.install(monkeypatch)
+
+    events, disconnect = failover.run(app_instance)
+
+    assert disconnect is None
+    assert [event["type"] for event in events] == ["response.created", "response.in_progress", "error"]
+    assert [event["sequence_number"] for event in events] == [0, 1, 2]
     assert events[-1]["error"]["code"] == "server_is_overloaded"
+    failover.assert_retried_on_another_account()
+    assert len(first.sent_text) == len(second.sent_text) == 1
+    assert len(failover.request_logs) == 1
+    assert failover.request_logs[0]["status"] == "error"
+
+
+@pytest.mark.parametrize("error_code", ["model_at_capacity", "server_is_overloaded"])
+def test_backend_responses_websocket_precreated_capacity_excludes_failed_account(
+    app_instance,
+    monkeypatch,
+    error_code,
+):
+    first = _SequencedUpstreamWebSocket(
+        [],
+        deferred_message_batches=[
+            [
+                _ws_event(
+                    {
+                        "type": "error",
+                        "error": {
+                            "code": error_code,
+                            "message": "Selected model is at capacity. Please try a different model.",
+                        },
+                    }
+                ),
+            ]
+        ],
+    )
+    second = _recovered_upstream("resp_precreated_recovered")
+    failover = _TwoAccountWebSocketFailover(first, second)
+    failover.install(monkeypatch)
+
+    events, disconnect = failover.run(app_instance)
+
+    _assert_ws_single_response_lifecycle_completed(events, disconnect)
+    failover.assert_retried_on_another_account()
+    assert len(first.sent_text) == len(second.sent_text) == 1
+
+
+@pytest.mark.parametrize("rejection", ["quota", "output", "billed_reasoning", "metadata"])
+def test_backend_responses_websocket_sequenced_capacity_preserves_unsafe_replay_guards(
+    app_instance,
+    monkeypatch,
+    rejection,
+):
+    response_id = "resp_capacity_guarded"
+    prelude: list[dict[str, object]] = [
+        {"type": "response.created", "response": {"id": response_id}},
+        {"type": "response.in_progress", "response": {"id": response_id}},
+    ]
+    if rejection == "metadata":
+        prelude[1] = {"type": "response.metadata", "response_id": response_id, "metadata": {}}
+    if rejection == "output":
+        prelude.append(
+            {
+                "type": "response.output_item.added",
+                "response_id": response_id,
+                "output_index": 0,
+                "item": {
+                    "id": "call_guarded",
+                    "type": "function_call",
+                    "call_id": "call_guarded",
+                    "name": "run",
+                    "arguments": "",
+                },
+            }
+        )
+    terminal: dict[str, Any] = {
+        "type": "response.failed",
+        "response": {
+            "id": response_id,
+            "status": "failed",
+            "output": [],
+            "usage": {"output_tokens_details": {"reasoning_tokens": 1 if rejection == "billed_reasoning" else 0}},
+            "error": {
+                "code": "usage_limit_reached" if rejection == "quota" else "model_at_capacity",
+                "message": "Selected model is at capacity. Please try a different model.",
+            },
+        },
+    }
+    first = _SequencedUpstreamWebSocket(
+        [], deferred_message_batches=[[_sequenced_ws_event(event, i) for i, event in enumerate([*prelude, terminal])]]
+    )
+    second = _recovered_upstream("resp_guard_unused")
+    failover = _TwoAccountWebSocketFailover(first, second)
+    failover.install(monkeypatch)
+
+    events, disconnect = failover.run(app_instance)
+
+    assert disconnect is None
+    assert events[-1]["type"] == "response.failed"
+    assert [event["sequence_number"] for event in events] == list(range(len(events)))
     assert failover.connect_accounts == [failover.FIRST_ACCOUNT_ID]
-    assert failover.excluded_at_connect == [set()]
-    assert not failover.refused_connects
-    assert len(first_upstream.sent_text) == 1
-    assert recovered_upstream.sent_text == []
+    assert second.sent_text == []
 
 
 def test_backend_responses_websocket_sequenced_accepted_abrupt_close_fails_closed_without_replay(
@@ -14773,11 +14943,13 @@ def _assert_turn_state_follow_up_re_sent_to_its_owner(
         ("model_at_capacity", "Selected model is at capacity. Please try a different model."),
     ],
 )
+@pytest.mark.parametrize("sequenced", [False, True])
 def test_backend_responses_websocket_re_sends_a_turn_state_accepted_capacity_error_to_its_owner(
     app_instance,
     monkeypatch,
     error_code,
     error_message,
+    sequenced,
 ):
     """#2127 round 3 P1 (capacity path): in a native ``x-codex-turn-state``
     session the accepted follow-up is owner-bound by the turn state itself.
@@ -14788,7 +14960,7 @@ def test_backend_responses_websocket_re_sends_a_turn_state_accepted_capacity_err
     replay. The replay must go back to the owner on a fresh socket."""
     failover, accepted_upstream, owner_recovered_upstream, other_account_upstream = _turn_state_owner_failover(
         [
-            *_accepted_output_free_prelude("resp_ws_turn_state_accepted_capacity_failed"),
+            *_accepted_output_free_prelude("resp_ws_turn_state_accepted_capacity_failed", sequenced=sequenced),
             _ws_event(
                 {
                     "type": "error",
@@ -14810,6 +14982,9 @@ def test_backend_responses_websocket_re_sends_a_turn_state_accepted_capacity_err
         other_account_upstream=other_account_upstream,
     )
     assert (failover.FIRST_ACCOUNT_ID, "server_is_overloaded") in failover.stream_errors
+
+    if sequenced:
+        assert [event["sequence_number"] for event in events] == [0, 1, 2]
 
 
 def test_backend_responses_websocket_re_sends_a_turn_state_accepted_abrupt_close_to_its_owner(

@@ -7,6 +7,7 @@ from collections.abc import Container, Mapping
 from dataclasses import dataclass
 from typing import cast
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from app.core.openai.requests import extract_input_file_ids
 from app.core.types import JsonValue
@@ -101,7 +102,8 @@ _ACCOUNT_NEUTRAL_APPLY_PATCH_OPERATION_FIELDS = {
     "update_file": frozenset({"diff", "path", "type"}),
 }
 _ACCOUNT_NEUTRAL_REASONING_CONFIG_FIELDS = frozenset({"effort", "summary"})
-_ACCOUNT_NEUTRAL_CLIENT_METADATA_FIELDS = frozenset(
+_CODEX_TRACE_ID_FIELDS = frozenset({"session_id", "thread_id", "turn_id", "root_turn_id"})
+_ACCOUNT_NEUTRAL_CLIENT_METADATA_FIELDS = _CODEX_TRACE_ID_FIELDS | frozenset(
     {
         "ws_request_header_x_openai_internal_codex_responses_lite",
         "x-codex-installation-id",
@@ -802,6 +804,15 @@ def _client_metadata_is_account_neutral(client_metadata: JsonValue | None) -> bo
         return True
     if not isinstance(client_metadata, dict) or not set(client_metadata) <= _ACCOUNT_NEUTRAL_CLIENT_METADATA_FIELDS:
         return False
+    for field in _CODEX_TRACE_ID_FIELDS.intersection(client_metadata):
+        value = client_metadata[field]
+        if not isinstance(value, str) or len(value) != 36:
+            return False
+        try:
+            if str(UUID(value)) != value:
+                return False
+        except ValueError:
+            return False
     return (
         all(_is_nonblank_string(value) for value in client_metadata.values())
         and client_metadata.get(

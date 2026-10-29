@@ -3713,6 +3713,7 @@ class _HTTPBridgeRequestSubmitMixin:
         *,
         request_state: _WebSocketRequestState | None = None,
         restart_reader: bool = False,
+        additional_capacity_retry: bool = False,
     ) -> bool:
         # The admitted body's admission gate can claim the half-open probe;
         # any exit that never advances a send attempt past its baseline must
@@ -3728,6 +3729,7 @@ class _HTTPBridgeRequestSubmitMixin:
                 restart_reader=restart_reader,
                 admission_claimed_leases=admission_claimed_leases,
                 retry_send_baselines=retry_send_baselines,
+                additional_capacity_retry=additional_capacity_retry,
             )
         finally:
             retry_claimed_half_open_until = admission_claimed_leases[-1] if admission_claimed_leases else 0.0
@@ -3753,6 +3755,7 @@ class _HTTPBridgeRequestSubmitMixin:
         restart_reader: bool = False,
         admission_claimed_leases: list[float] | None = None,
         retry_send_baselines: list[tuple[_WebSocketRequestState, int]] | None = None,
+        additional_capacity_retry: bool = False,
     ) -> bool:
         clock = clock_for(self)
         clean_close_retry_max_count = self._http_bridge_clean_close_retry_max_count()
@@ -3776,7 +3779,9 @@ class _HTTPBridgeRequestSubmitMixin:
             )
             if transport_only_unanchored_replay:
                 return False
-            if _websocket_request_can_replay_before_visible_output(request_state):
+            if _websocket_request_can_replay_before_visible_output(
+                request_state, capacity_terminal=additional_capacity_retry
+            ):
                 return True
             if (
                 clean_close_retry_max_count <= 0
@@ -3813,7 +3818,11 @@ class _HTTPBridgeRequestSubmitMixin:
                         and not candidate.proxy_injected_previous_response_id
                         and not candidate.file_required_preferred_account
                         and candidate.response_event_count == 0
-                        and candidate.replay_count == 0
+                        and (
+                            candidate.replay_count == 0
+                            or additional_capacity_retry
+                            and candidate.can_retry_capacity_alternate
+                        )
                     )
                     proof_gated_continuity_replay_candidate = (
                         candidate.previous_response_id is not None
@@ -3919,7 +3928,11 @@ class _HTTPBridgeRequestSubmitMixin:
                 and request_state.response_event_count == 0
                 and request_state.clean_close_replay_count < clean_close_retry_max_count
             )
-            if request_state.replay_count >= 1 and not additional_clean_close_retry:
+            if (
+                request_state.replay_count >= 1
+                and not additional_clean_close_retry
+                and not (additional_capacity_retry and request_state.can_retry_capacity_alternate)
+            ):
                 return False
             account_bound_replay = False
             if request_state.previous_response_id is not None:
@@ -3984,8 +3997,10 @@ class _HTTPBridgeRequestSubmitMixin:
                         # is the only account selection can return, so the
                         # exclusion would spin on ``hard_affinity_saturated``
                         # until the bridge request budget ran out.
-                        if model_fallback_replay or _http_bridge_accepted_replay_may_exclude_account(
-                            request_state, session
+                        if (
+                            model_fallback_replay
+                            or request_state.try_alternate_after_long_capacity_wait
+                            or _http_bridge_accepted_replay_may_exclude_account(request_state, session)
                         ):
                             request_state.excluded_account_ids.add(session.account.id)
             if session.account.id in request_state.excluded_account_ids:
@@ -4144,6 +4159,11 @@ class _HTTPBridgeRequestSubmitMixin:
             raise
         except Exception as exc:
             request_state.clean_close_retry_result = False
+            if request_state.capacity_alternate_unavailable:
+                # No replacement accepted this request. Finalize the original refusal.
+                request_state.response_id = request_state.replay_downstream_response_id
+                request_state.awaiting_response_created = False
+                return False
             (
                 request_state.error_http_status_override,
                 request_state.error_code_override,

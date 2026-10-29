@@ -5010,6 +5010,14 @@ def test_select_account_capacity_weighted_all_exhausted_falls_back_deterministic
         assert result.account.account_id == "b"
 
 
+def test_capacity_failover_prefers_healthy_account_with_most_remaining_credits():
+    lower = AccountState("lower", AccountStatus.ACTIVE, secondary_used_percent=20, capacity_credits=100)
+    higher = AccountState("higher", AccountStatus.ACTIVE, secondary_used_percent=50, capacity_credits=500)
+    unavailable = AccountState("paused", AccountStatus.PAUSED, capacity_credits=1000)
+
+    assert select_account([lower, unavailable, higher], routing_strategy="capacity_failover").account is higher
+
+
 def test_select_account_capacity_weighted_single_account_always_selected():
     only = AccountState(
         "only",

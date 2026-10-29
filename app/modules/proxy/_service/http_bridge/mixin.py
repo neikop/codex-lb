@@ -2151,7 +2151,9 @@ class _HTTPBridgeMixin(
                     affinity_policy=selection_affinity or session.affinity,
                     prefer_earlier_reset_accounts=settings.prefer_earlier_reset_accounts,
                     prefer_earlier_reset_window=_prefer_earlier_reset_window(settings),
-                    routing_strategy=_routing_strategy(settings),
+                    routing_strategy="capacity_failover"
+                    if request_state.try_alternate_after_long_capacity_wait
+                    else _routing_strategy(settings),
                     model=session.request_model,
                     service_tier=session.request_service_tier,
                     exclude_account_ids=excluded_account_ids,
@@ -2179,6 +2181,10 @@ class _HTTPBridgeMixin(
                 except BaseException:
                     complete_failed_handoff()
                     raise
+                if request_state.try_alternate_after_long_capacity_wait:
+                    request_state.capacity_alternate_unavailable = True
+                    complete_failed_handoff()
+                    raise _http_bridge_reconnect_selection_failure(selection, required_preferred_account_id)
                 if required_preferred_account_id is not None and selection.continuity_owner_no_longer_exists:
                     complete_failed_handoff()
                     raise _http_bridge_previous_response_owner_unavailable_error()

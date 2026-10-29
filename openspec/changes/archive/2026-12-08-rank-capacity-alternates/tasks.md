@@ -1,0 +1,3 @@
+- [x] Rank eligible capacity alternates.
+- [x] Bound consecutive portable retries and retain the last capacity error.
+- [x] Verify ranking and native HTTP request replay.

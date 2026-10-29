@@ -86,6 +86,7 @@ from app.modules.proxy._service.compact import (
     _sticky_key_from_compact_payload as _sticky_key_from_compact_payload,
 )
 from app.modules.proxy._service.http_bridge.accepted_replay import (
+    _output_free_capacity_code,
     _websocket_accepted_capacity_retry_error_code,
 )
 from app.modules.proxy._service.http_bridge.helpers import (
@@ -650,9 +651,9 @@ def _websocket_accepted_replay_may_exclude_account(request_state: "_WebSocketReq
     reconnects without an exclusion, as the created-only transport-close replay
     did before accepted replays existed: sticky selection then re-resolves the
     owner, or moves a soft row through the health penalty the failing account
-    receives. Only accepted lifecycles decide with this predicate; the
-    pre-created owner-switch branch keeps the pin-only predicate it already
-    used.
+    receives. Pre-created capacity retries also use this predicate so an
+    explicit exclusion cannot strand a hard sticky owner. The anchored
+    pre-created owner-switch branch retains its existing pin-only predicate.
     """
     if _websocket_affinity_may_resolve_hard_owner(request_state.affinity_policy):
         return False
@@ -1029,7 +1030,14 @@ def _websocket_precreated_retry_error_code(
     if not request_state.request_text:
         return None
     if request_state.replay_count >= 1:
-        return None
+        if not request_state.can_retry_capacity_alternate or event_type not in {"error", "response.failed"}:
+            return None
+        if _websocket_response_id(None, payload) is not None:
+            return None
+        code = _normalize_error_code(
+            _websocket_event_error_code(event_type, payload), _websocket_event_error_type(event_type, payload)
+        )
+        return _output_free_capacity_code(payload, code, _websocket_event_error_message(event_type, payload))
     if event_type not in {"error", "response.failed"}:
         return None
 

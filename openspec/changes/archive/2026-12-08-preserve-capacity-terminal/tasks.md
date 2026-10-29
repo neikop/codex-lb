@@ -1,0 +1,3 @@
+- [x] Preserve the capacity terminal when alternate selection is exhausted.
+- [x] Refuse sequenced direct replay after a non-lifecycle prelude.
+- [x] Verify the two surfaces with route regression tests.

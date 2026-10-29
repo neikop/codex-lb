@@ -17865,8 +17865,10 @@ class _AcceptedOutputFreeCapacityErrorUpstreamWebSocket(_FakeBridgeUpstreamWebSo
         *,
         error_code: str = "server_is_overloaded",
         error_message: str = "Our servers are currently overloaded. Please try again later.",
+        output_tokens: int = 0,
     ) -> None:
         super().__init__("resp_accepted_capacity_failed")
+        self.output_tokens = output_tokens
         self.error_code = error_code
         self.error_message = error_message
 
@@ -17883,10 +17885,18 @@ class _AcceptedOutputFreeCapacityErrorUpstreamWebSocket(_FakeBridgeUpstreamWebSo
                 "response": {"id": response_id, "object": "response", "status": "in_progress"},
             },
             {
+                "type": "response.metadata",
+                "response_id": response_id,
+                "metadata": {"openai_chatgpt_moderation_metadata": {}},
+            },
+            {
                 "type": "error",
+                "usage": {"output_tokens": self.output_tokens},
+                "response_id": response_id,
                 "error": {
                     "type": "service_unavailable_error",
                     "code": self.error_code,
+                    "headers": {"retry-after": "60", "retry-after-ms": "60000"},
                     "message": self.error_message,
                 },
             },
@@ -17922,8 +17932,9 @@ def _install_two_account_bridge_failover(
     monkeypatch: pytest.MonkeyPatch,
     *,
     first_account: Account,
-    second_account: Account,
+    second_account: Account | None,
     upstreams: list[_FakeBridgeUpstreamWebSocket],
+    third_account: Account | None = None,
 ) -> tuple[list[str | None], list[frozenset[str]]]:
     """Route selection to ``first_account`` until it is excluded, then to
     ``second_account``; hand out ``upstreams`` in connect order.
@@ -17966,7 +17977,6 @@ def _install_two_account_bridge_failover(
             reallocate_sticky,
             sticky_max_age_seconds,
             prefer_earlier_reset_accounts,
-            routing_strategy,
             model,
             additional_limit_name,
             api_key,
@@ -17974,7 +17984,11 @@ def _install_two_account_bridge_failover(
         )
         excluded = frozenset(exclude_account_ids or ())
         selection_exclusions.append(excluded)
-        chosen = second_account if first_account.id in excluded else first_account
+        if third_account is not None and excluded:
+            assert routing_strategy == "capacity_failover"
+        chosen = next((a for a in (first_account, second_account, third_account) if a and a.id not in excluded), None)
+        if chosen is None:
+            return AccountSelection(account=None, error_message="No eligible account", error_code="no_accounts")
         return AccountSelection(account=chosen, error_message=None, error_code=None)
 
     async def fake_ensure_fresh_with_budget(self, target, *, force=False, timeout_seconds):
@@ -18026,20 +18040,26 @@ def _assert_single_response_lifecycle_completed(events: list[dict]) -> str:
         ("model_at_capacity", "Selected model is at capacity. Please try a different model."),
     ],
 )
+@pytest.mark.parametrize("alternate_available", [True, False])
 async def test_backend_responses_http_bridge_retries_accepted_output_free_capacity_error_on_another_account(
     async_client,
     monkeypatch,
     error_code,
     error_message,
+    alternate_available,
 ):
     """#1384 (narrowed scope): upstream accepts the turn (``response.created``
     + ``response.in_progress``) and then fails it with an output-free capacity
     terminal ``error``. The bridge must retry on another account while the
     client observes a single response lifecycle."""
     _install_bridge_settings(monkeypatch, enabled=True)
-    # The selected-model capacity message goes through the bounded capacity
-    # wait; keep it to milliseconds instead of the 30s production default.
-    monkeypatch.setattr(http_bridge_upstream_events_module, "_ACCOUNT_SELECTION_RECOVERY_DEFAULT_SLEEP_SECONDS", 0.01)
+
+    async def unexpected_capacity_wait(*args, **kwargs):
+        raise AssertionError("a portable long-delay retry should select another account immediately")
+
+    monkeypatch.setattr(
+        http_bridge_upstream_events_module, "_wait_before_http_bridge_model_capacity_retry", unexpected_capacity_wait
+    )
     first_account_id = await _import_account(
         async_client,
         "acc_http_bridge_accepted_capacity_a",
@@ -18060,23 +18080,46 @@ async def test_backend_responses_http_bridge_retries_accepted_output_free_capaci
     connect_account_ids, selection_exclusions = _install_two_account_bridge_failover(
         monkeypatch,
         first_account=first_account,
-        second_account=second_account,
+        second_account=second_account if alternate_available else None,
         upstreams=[failing_upstream, retry_upstream],
     )
 
+    history = [
+        {"role": "user", "content": "Check the booking status."},
+        {"type": "function_call", "call_id": "call_booking", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "call_booking", "output": "confirmed"},
+    ]
     events = await _collect_sse_events(
         async_client,
         "/backend-api/codex/responses",
+        headers={"thread-id": "native-capacity-thread"},
         json_body={
             "model": "gpt-5.1",
             "instructions": "Return exactly OK.",
-            "input": "retry-accepted-capacity",
+            "input": history,
+            "client_metadata": {
+                "session_id": "00000000-0000-7000-8000-000000000001",
+                "thread_id": "00000000-0000-7000-8000-000000000002",
+                "turn_id": "00000000-0000-7000-8000-000000000003",
+                "root_turn_id": "00000000-0000-7000-8000-000000000004",
+            },
             "prompt_cache_key": "accepted-capacity-retry-key",
             "stream": True,
         },
     )
 
-    _assert_single_response_lifecycle_completed(events)
+    if not alternate_available:
+        assert events[-1]["type"] == "error"
+        assert events[-1]["error"]["code"] == error_code
+        assert events[-1]["error"]["message"] == error_message
+        assert events[-1]["error"]["headers"]["retry-after"] == "60"
+        assert events[-1]["response_id"] == events[0]["response"]["id"]
+        assert connect_account_ids == ["acc_http_bridge_accepted_capacity_a"]
+        assert first_account.id in selection_exclusions[-1]
+        return
+
+    response_id = _assert_single_response_lifecycle_completed(events)
+    assert [event["response_id"] for event in events if event["type"] == "response.metadata"] == [response_id]
     # Retried on ANOTHER account: the failing account is excluded from the
     # replacement selection and the second connect carries the other account.
     assert connect_account_ids == ["acc_http_bridge_accepted_capacity_a", "acc_http_bridge_accepted_capacity_b"]
@@ -18084,8 +18127,73 @@ async def test_backend_responses_http_bridge_retries_accepted_output_free_capaci
     assert second_account.id not in selection_exclusions[-1]
     assert len(failing_upstream.sent_text) == 1
     assert len(retry_upstream.sent_text) == 1
-    assert json.loads(retry_upstream.sent_text[0])["input"] == json.loads(failing_upstream.sent_text[0])["input"]
+    first_body = json.loads(failing_upstream.sent_text[0])
+    retry_body = json.loads(retry_upstream.sent_text[0])
+    assert retry_body["model"] == first_body["model"] == "gpt-5.1"
+    assert retry_body["input"] == first_body["input"] == history
+    assert "previous_response_id" not in retry_body
     assert failing_upstream.closed is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["success", "all_overloaded", "no_third", "second_produced_output"])
+async def test_native_capacity_retries_two_distinct_alternates(async_client, monkeypatch, outcome):
+    _install_bridge_settings(monkeypatch, enabled=True)
+    accounts = [
+        await _get_account(await _import_account(async_client, identity, f"{identity}@example.com"))
+        for identity in ("capacity-a", "capacity-b", "capacity-c")
+    ]
+    first = _AcceptedOutputFreeCapacityErrorUpstreamWebSocket()
+    second = _AcceptedOutputFreeCapacityErrorUpstreamWebSocket(
+        error_code="model_at_capacity", error_message="Selected model is at capacity."
+    )
+    if outcome == "second_produced_output":
+        second = _AcceptedOutputFreeCapacityErrorUpstreamWebSocket(
+            error_message="Overload after generation", output_tokens=1
+        )
+    second.response_id_prefix = "second"
+    last = (
+        _AcceptedOutputFreeCapacityErrorUpstreamWebSocket(error_message="Last account overloaded")
+        if outcome == "all_overloaded"
+        else _FakeBridgeUpstreamWebSocket("success")
+    )
+    last.response_id_prefix = "third"
+    connections, exclusions = _install_two_account_bridge_failover(
+        monkeypatch,
+        first_account=accounts[0],
+        second_account=accounts[1],
+        third_account=None if outcome == "no_third" else accounts[2],
+        upstreams=[first, second, last],
+    )
+    events = await _collect_sse_events(
+        async_client,
+        "/backend-api/codex/responses",
+        headers={"thread-id": "portable-thread"},
+        json_body={
+            "model": "gpt-5.1",
+            "instructions": "Return OK.",
+            "input": "hello",
+            "stream": True,
+        },
+    )
+
+    if outcome in {"no_third", "second_produced_output"}:
+        assert connections == ["capacity-a", "capacity-b"]
+        assert events[-1]["error"]["code"] == second.error_code
+        assert events[-1]["error"]["message"] == second.error_message
+        assert events[-1]["response_id"] == events[0]["response"]["id"]
+        assert last.sent_text == []
+        return
+    assert connections == ["capacity-a", "capacity-b", "capacity-c"]
+    assert exclusions[-1] == {accounts[0].id, accounts[1].id}
+    assert len(first.sent_text) == len(second.sent_text) == len(last.sent_text) == 1
+    assert [e["type"] for e in events].count("response.created") == 1
+    assert [e["type"] for e in events].count("response.in_progress") == 1
+    if outcome == "all_overloaded":
+        assert events[-1]["error"]["message"] == "Last account overloaded"
+        assert events[-1]["response_id"] == events[0]["response"]["id"]
+    else:
+        _assert_single_response_lifecycle_completed(events)
 
 
 @pytest.mark.asyncio

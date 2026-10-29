@@ -5572,22 +5572,36 @@ class _WebSocketMixin:
             else:
                 release_create_gate = False
             if request_state is not None:
-                replay_created_will_be_suppressed = (
+                replay_prelude_will_be_suppressed = (
                     event_type == "response.created" and request_state.suppress_next_created_downstream
-                )
+                ) or (event_type == "response.in_progress" and request_state.suppress_next_in_progress_downstream)
                 sequence_number = parsed_frame.sequence_number
+                if (
+                    request_state.resequence_capacity_replay
+                    and request_state.last_downstream_sequence_number is not None
+                    and not replay_prelude_will_be_suppressed
+                    and payload is not None
+                ):
+                    sequence_number = request_state.last_downstream_sequence_number + 1
+                    payload = {**payload, "sequence_number": sequence_number}
+                    text = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
                 if (
                     request_state.replay_downstream_response_id is not None
                     and request_state.last_downstream_sequence_number is not None
                     and sequence_number is not None
                     and sequence_number <= request_state.last_downstream_sequence_number
-                    and not replay_created_will_be_suppressed
+                    and not replay_prelude_will_be_suppressed
                 ):
                     raise _WebSocketReplaySequenceRegression(
                         f"request_id={request_state.request_log_id or request_state.request_id} "
                         f"watermark={request_state.last_downstream_sequence_number} replay={sequence_number}"
                     )
                 if event_type not in {"response.completed", "response.failed", "response.incomplete", "error"}:
+                    expected_prelude = (
+                        "response.created" if request_state.response_event_count == 0 else "response.in_progress"
+                    )
+                    if event_type != expected_prelude:
+                        request_state.websocket_non_lifecycle_prelude_seen = True
                     _record_response_event(request_state, event_type, now=clock.monotonic())
                 elapsed_ms = int((clock.monotonic() - request_state.started_at) * 1000)
                 if request_state.latency_first_upstream_event_ms is None:
@@ -5642,7 +5656,6 @@ class _WebSocketMixin:
                     if rewritten_payload is not payload:
                         payload = rewritten_payload
                         text = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
-                    sequence_number = parsed_frame.sequence_number
                     if sequence_number is not None:
                         upstream_control.downstream_sequence_request_state = request_state
                         upstream_control.downstream_sequence_number = sequence_number
@@ -6108,9 +6121,11 @@ class _WebSocketMixin:
                     # the bridge's owner-bound anchored retry). The dispatch
                     # binding already requires that owner on the reconnect.
                     _prepare_websocket_request_state_for_account_switch(request_state)
-                if accepted_lifecycle_replay and _websocket_accepted_replay_may_exclude_account(request_state):
-                    # The accepted turn failed on this account; move the
-                    # account-neutral replay to another one like the bridge does.
+                if (
+                    accepted_lifecycle_replay or retry_error_code in {"server_is_overloaded", "overloaded_error"}
+                ) and _websocket_accepted_replay_may_exclude_account(request_state):
+                    # Capacity rejected this turn; move a safe replay off the
+                    # failing account even before response.created.
                     # A replay still pinned to its owner, or whose Codex session
                     # may resolve to a hard sticky owner, reconnects there instead.
                     request_state.excluded_account_ids.add(account.id)
@@ -6120,9 +6135,8 @@ class _WebSocketMixin:
                 if accepted_lifecycle_replay:
                     # The accepted request still holds its API-key reservation:
                     # the health write waits for its settlement (bridge parity).
-                    # Pre-created replays keep the immediate write; they are not
-                    # excluded from the reconnect and rely on the penalty to
-                    # steer selection away from this account.
+                    # Pre-created replays retain their existing immediate
+                    # health write; safe capacity replays also exclude the owner.
                     await _record_or_defer_websocket_accepted_replay_health(
                         proxy,
                         request_state,

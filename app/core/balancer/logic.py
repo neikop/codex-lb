@@ -69,6 +69,7 @@ RoutingStrategy = Literal[
     "usage_weighted",
     "round_robin",
     "capacity_weighted",
+    "capacity_failover",
     "relative_availability",
     "fill_first",
     "sequential_drain",
@@ -801,7 +802,7 @@ def select_account(
     # itself and is never seeded.
     due_probe = (
         _oldest_due_probing_account(probing, current=current)
-        if (healthy or recovery_probe_only) and selection_seed is None
+        if (healthy or recovery_probe_only) and selection_seed is None and routing_strategy != "capacity_failover"
         else None
     )
     if recovery_probe_only and due_probe is None:
@@ -819,6 +820,8 @@ def select_account(
             if selection_seed is not None
             else min(effective_pool, key=_round_robin_sort_key)
         )
+    elif routing_strategy == "capacity_failover":
+        selected = min(effective_pool, key=lambda state: _capacity_probe_sort_key_with_cost(state, routing_costs))
     elif routing_strategy == "capacity_weighted":
         candidate_pool = (
             _prefer_earlier_reset_candidates(effective_pool, current, prefer_earlier_reset_window)

@@ -65,27 +65,25 @@ def _websocket_accepted_replay_candidate(
 
     Mirrors the fresh-replay rules of the pre-created path: a single pending
     request with its body retained, no replay consumed yet, a send boundary on
-    the direct websocket transport, no finite ``sequence_number`` forwarded
-    downstream, and either no anchor or a retry-safe fresh payload. The fresh
-    payload replaces the anchored body only when the owner-switch prep proves
+    the direct websocket transport, and either no anchor or a retry-safe fresh
+    payload. The fresh payload replaces the anchored body only when the owner-switch prep proves
     the move safe (proxy-injected anchor, account-neutral body); otherwise the
     anchored body is re-sent to the owner that accepted it, which the terminal
     proved produced nothing.
 
-    The sequence guard is the direct websocket surface's existing contract
-    (openspec: "Direct WebSocket replay never mixes numeric response
-    sequences"): a fresh upstream generation restarts its counter, so once a
-    sequenced prelude frame reached the client the terminal is finalized and
-    surfaced unchanged instead of being replayed. The HTTP bridge never
-    records a downstream watermark, so its behaviour is unaffected.
+    An explicit output-free capacity terminal may recover a sequenced prelude.
+    Staging enables downstream resequencing for that replay only; ambiguous
+    transport closes keep the separate sequence guard in support.py.
     """
     if has_other_pending_requests:
         return False
-    if request_state.last_downstream_sequence_number is not None:
+    if request_state.last_downstream_sequence_number is not None and request_state.websocket_non_lifecycle_prelude_seen:
         return False
-    if not _websocket_request_is_accepted_lifecycle_only(request_state):
+    if not _websocket_request_is_accepted_lifecycle_only(request_state, capacity_terminal=True):
         return False
-    if not request_state.request_text or request_state.replay_count != 0:
+    if not request_state.request_text or (
+        request_state.replay_count != 0 and not request_state.can_retry_capacity_alternate
+    ):
         return False
     if request_state.transport == _REQUEST_TRANSPORT_WEBSOCKET and request_state.response_create_sent_at is None:
         return False
@@ -238,6 +236,12 @@ def _websocket_accepted_capacity_retry_error_code(
         return None
     if payload_response_id is not None and payload_response_id != request_state.response_id:
         return None
+    return _output_free_capacity_code(payload, error_code, error_message)
+
+
+def _output_free_capacity_code(
+    payload: dict[str, JsonValue] | None, error_code: str | None, error_message: str | None
+) -> str | None:
     if _terminal_payload_reports_output(payload):
         return None
     if error_code in _ACCEPTED_REPLAY_FAIL_CLOSED_ERROR_CODES:
@@ -311,11 +315,19 @@ async def _stage_websocket_request_state_for_replay(
     if accepted:
         if create_gate is not None and not await _claim_websocket_replay_create_gate(request_state, create_gate):
             return False
+        if (
+            surface == "websocket"
+            and trigger == "capacity_error"
+            and request_state.last_downstream_sequence_number is not None
+        ):
+            request_state.resequence_capacity_replay = True
         request_state.replay_downstream_response_id = (
             request_state.replay_downstream_response_id or request_state.response_id
         )
         request_state.suppress_next_created_downstream = True
-        request_state.suppress_next_in_progress_downstream = request_state.response_event_count >= 2
+        request_state.suppress_next_in_progress_downstream = (
+            request_state.suppress_next_in_progress_downstream or request_state.response_event_count >= 2
+        )
         request_state.response_create_admission_reacquire_required = True
         logger.info(
             "Accepted output-free replay staged request_id=%s surface=%s trigger=%s visible_response_id=%s events=%d",
@@ -328,4 +340,5 @@ async def _stage_websocket_request_state_for_replay(
     request_state.awaiting_response_created = True
     request_state.response_id = None
     request_state.response_event_count = 0
+    request_state.capacity_prelude_has_metadata = False
     return True

@@ -4488,9 +4488,9 @@ enabled.
 
 ### Requirement: Direct WebSocket replay never mixes numeric response sequences
 
-For direct Responses WebSocket requests, the proxy MUST NOT transparently replay a request on a fresh upstream generation after any finite integer `sequence_number` frame for that request has been successfully sent downstream, except for the verified no-generation prewarm case defined below. When an upstream close would otherwise trigger replay, the proxy MUST settle the failed pending request without emitting frames from a new upstream generation under the existing downstream response id, and MUST close the downstream WebSocket with code 1011 so the client can retry on a fresh transport. When an upstream terminal error would otherwise trigger quota, authentication, security-work, or equivalent replay, the proxy MUST finalize and surface that terminal error without reconnecting. Suppressed frames and non-integer sequence sentinels MUST NOT by themselves disable otherwise-safe replay.
+For direct Responses WebSocket requests, the proxy MUST NOT transparently replay a request on a fresh upstream generation after any finite integer `sequence_number` frame for that request has been successfully sent downstream, except for the verified no-generation prewarm case and explicit output-free capacity terminal case defined below. When an upstream close would otherwise trigger replay, the proxy MUST settle the failed pending request without emitting frames from a new upstream generation under the existing downstream response id, and MUST close the downstream WebSocket with code 1011 so the client can retry on a fresh transport. When an upstream terminal error would otherwise trigger quota, authentication, security-work, or equivalent replay, the proxy MUST finalize and surface that terminal error without reconnecting. Suppressed frames and non-integer sequence sentinels MUST NOT by themselves disable otherwise-safe replay.
 
-The sole numeric-sequence exception MUST require `request_kind = "prewarm"`, a
+The no-generation prewarm numeric-sequence exception MUST require `request_kind = "prewarm"`, a
 literal normalized `generate = false`, exactly one recorded
 `response.created`, no visible output, sequence watermark `0`, a single pending
 request, and the existing one-shot replay eligibility. The proxy MUST suppress
@@ -4498,6 +4498,15 @@ the replayed `response.created` and MUST NOT renumber or synthesize sequences.
 If a later replay event has a finite integer sequence that does not advance
 beyond the exposed watermark, the proxy MUST settle it as `stream_incomplete`,
 emit no synthetic terminal frame, and close downstream with code 1011.
+
+An explicit output-free capacity terminal MAY use the existing one-shot accepted replay despite a sequenced lifecycle prelude. Only `response.created` and optionally `response.in_progress` may have been observed, with no output, reasoning or tool activity and no billed output or reasoning tokens reported in the terminal. The replacement MUST preserve the client-visible response id, suppress already-exposed lifecycle events, and assign each non-suppressed replacement event the last successfully delivered downstream sequence plus one, including when the replacement omits sequence numbers. Suppressed events MUST NOT advance that watermark. This exception MUST NOT apply to an ambiguous transport close, quota/rate-limit errors, exhausted replays, or concurrent pending requests.
+
+#### Scenario: Sequenced output-free capacity terminal rotates safely
+- **GIVEN** a direct WebSocket request has only emitted created and in-progress lifecycle frames with numeric sequences
+- **WHEN** upstream returns an explicit output-free capacity terminal and a safe replacement account is available
+- **THEN** the proxy retries once on that account and the client observes a single lifecycle
+- **AND** replacement events have consecutive sequence numbers after the last successfully delivered frame
+- **AND** a second failure is surfaced without a third send
 
 #### Scenario: Sequenced response is interrupted before completion
 - **WHEN** a direct WebSocket model-generating request has emitted `response.created` or another frame with a finite integer `sequence_number`
@@ -10144,11 +10153,11 @@ When a streamed Responses body is cancelled by its response scope (client discon
 
 ### Requirement: Accepted output-free capacity failures are replayed within a single response lifecycle
 
-When a native Codex HTTP bridge or direct WebSocket `response.create` has been accepted upstream — `response.created` and optionally `response.in_progress` were forwarded downstream and no output item, text or tool delta, reasoning prelude, or tool call has been observed — and the turn then fails output-free, the proxy MUST re-send the request exactly once and the client MUST observe a single response lifecycle: exactly one `response.created`, no duplicated `response.in_progress`, and every later frame (including `response.completed` or a second terminal failure) carrying the response id the client already read. The bounded clean-close retry that pre-created requests receive MUST NOT extend an accepted lifecycle to a third send.
+When a native Codex HTTP bridge or direct WebSocket `response.create` has been accepted upstream — `response.created` and optionally `response.in_progress` were forwarded downstream and no output item, text or tool delta, reasoning prelude, or tool call has been observed — and the turn then fails output-free, the proxy MUST re-send the request once, with one further alternate permitted only under “Native Codex trace UUIDs on portable retries”, and the client MUST observe a single response lifecycle: exactly one `response.created`, no duplicated `response.in_progress`, and every later frame (including `response.completed` or a second terminal failure) carrying the response id the client already read. The bounded clean-close retry that pre-created requests receive MUST NOT extend an accepted lifecycle to a third send.
 
-An output-free failure is either a terminal `error` / `response.failed` whose normalized code is `server_is_overloaded`, `overloaded_error`, or `model_at_capacity`, or whose message names the selected-model capacity, or a transport close that is not account-neutral. The terminal MUST NOT name another response and MUST NOT report output items or billed output or reasoning tokens. Quota and rate-limit codes after acceptance MUST keep their stronger classification and MUST NOT be replayed. Anchored continuations without a retry-safe fresh payload, requests sharing the socket with another pending request, and requests whose replay budget is consumed MUST NOT be replayed. The other-pending check MUST be evaluated under the pending lock at the moment the replay is decided, after every await the terminal handling performs, never from a snapshot taken before such an await. The requirement "Direct WebSocket replay never mixes numeric response sequences" is unchanged: a direct WebSocket request whose forwarded prelude carried a finite integer `sequence_number` MUST NOT be replayed, and its capacity terminal or transport close keeps the existing fail-closed handling.
+An output-free failure is either a terminal `error` / `response.failed` whose normalized code is `server_is_overloaded`, `overloaded_error`, or `model_at_capacity`, or whose message names the selected-model capacity, or a transport close that is not account-neutral. The terminal MUST NOT name another response and MUST NOT report output items or billed output or reasoning tokens. Quota and rate-limit codes after acceptance MUST keep their stronger classification and MUST NOT be replayed. Anchored continuations without a retry-safe fresh payload, requests sharing the socket with another pending request, and requests whose replay budget is consumed MUST NOT be replayed. The other-pending check MUST be evaluated under the pending lock at the moment the replay is decided, after every await the terminal handling performs, never from a snapshot taken before such an await. A direct WebSocket request whose forwarded prelude carried a finite integer `sequence_number` MAY replay an explicit output-free capacity terminal with the sequence translation defined in "Direct WebSocket replay never mixes numeric response sequences". An ambiguous transport close after a sequenced prelude MUST retain fail-closed handling.
 
-The replay MUST capture the client-visible response id and arm prelude suppression before the request's upstream response id is cleared. On the HTTP bridge the replay MUST re-claim the session response-create gate without waiting; when another request holds the gate the upstream terminal MUST be forwarded unchanged. The replay MUST re-acquire shared work admission before sending, and when the request body is account-neutral the failing account MUST be excluded from the replacement selection on the HTTP bridge and on a direct WebSocket whose affinity cannot resolve to a hard sticky owner. A replay that swaps a retry-safe fresh body in for an anchored one MUST re-derive its owner requirement from the fresh body (an account-neutral body releases the anchor owner's pin; an account-bound body keeps it), and the failing account MUST NOT be excluded while the replay is still required to reconnect to it. On the direct WebSocket surface the failing account MUST NOT be excluded either when the request's affinity may resolve to a hard `CODEX_SESSION` owner the request state does not carry -- a `CODEX_SESSION` affinity (bare session header or turn state) or any affinity that consults a raw legacy compatibility row (`legacy_selection_key`) -- because a resolved hard row narrows selection to its owner and excluding that owner fails every re-selection with `hard_affinity_saturated`; such a replay reconnects through selection without an exclusion, exactly as the created-only transport-close replay did before this change. When the fresh body cannot release that pin -- the client supplied the anchor, or the fresh body names an account-scoped upload -- a capacity terminal MUST re-send the anchored body to the account that accepted it and MUST NOT fail the turn closed as `previous_response_owner_unavailable`. The classified capacity code an accepted terminal is replayed under MUST be a transparent replay code (`model_at_capacity` is reported as `server_is_overloaded`). When the request is API-key-backed, the failing account's health write MUST wait for the request's reservation settlement, as for pre-created replays. On the HTTP bridge only a terminal transport message (close or error) MAY replay an accepted turn.
+The replay MUST capture the client-visible response id and arm prelude suppression before the request's upstream response id is cleared. On the HTTP bridge the replay MUST re-claim the session response-create gate without waiting; when another request holds the gate the upstream terminal MUST be forwarded unchanged. The replay MUST re-acquire shared work admission before sending, and when the request body is account-neutral the failing account MUST be excluded from the replacement selection on the HTTP bridge and on a direct WebSocket whose affinity cannot resolve to a hard sticky owner. A replay that swaps a retry-safe fresh body in for an anchored one MUST re-derive its owner requirement from the fresh body (an account-neutral body releases the anchor owner's pin; an account-bound body keeps it), and the failing account MUST NOT be excluded while the replay is still required to reconnect to it. On the direct WebSocket surface the failing account MUST NOT be excluded either when the request's affinity may resolve to a hard `CODEX_SESSION` owner the request state does not carry -- a `CODEX_SESSION` affinity (bare session header or turn state) or any affinity that consults a raw legacy compatibility row (`legacy_selection_key`) -- because a resolved hard row narrows selection to its owner and excluding that owner fails every re-selection with `hard_affinity_saturated`; such a replay reconnects through selection without an exclusion, exactly as the created-only transport-close replay did before this change. When the fresh body cannot release that pin -- the client supplied the anchor, or the fresh body names an account-scoped upload -- a capacity terminal MUST re-send the anchored body to the account that accepted it and MUST NOT fail the turn closed as `previous_response_owner_unavailable`. The same exclusion and ownership rules MUST also govern pre-created direct WebSocket capacity retries: a safe account-neutral request MUST exclude the failed account rather than rely only on its health penalty. The classified capacity code an accepted terminal is replayed under MUST be a transparent replay code (`model_at_capacity` is reported as `server_is_overloaded`). When the request is API-key-backed, the failing account's health write MUST wait for the request's reservation settlement, as for pre-created replays. On the HTTP bridge only a terminal transport message (close or error) MAY replay an accepted turn.
 
 #### Scenario: Bridge terminal capacity error after acceptance is retried on another account
 
@@ -11069,3 +11078,42 @@ ownership, and replay safety requirements MUST remain enforced.
 
 - **WHEN** an upstream limit error omits reset metadata or supplies invalid values, including JSON booleans
 - **THEN** existing Retry-After or fallback cooldown behavior applies without a secondary parsing failure
+
+### Requirement: Capacity recovery after informational response metadata
+
+For an accepted HTTP bridge response, a matching response.metadata event containing only moderation metadata SHALL remain visible and SHALL NOT by itself disqualify the turn from the existing output-free capacity replay. Account ownership, tool state, replay budget and output checks SHALL continue to apply. Transport disconnects SHALL retain their existing replay rules.
+
+#### Scenario: Portable response rejected after metadata
+
+- **WHEN** a portable request receives response.created, response.in_progress, informational response metadata and an explicit capacity refusal before any model output
+- **THEN** the bridge SHALL retry using the existing account failover path and preserve one client response lifecycle.
+
+### Requirement: Native Codex trace UUIDs on portable retries
+
+The proxy SHALL accept canonical UUID strings in the session_id, thread_id, turn_id and root_turn_id fields of client_metadata when checking fresh requests for cross-account replay. All other metadata and ownership checks SHALL still apply.
+
+#### Scenario: Capacity rejection with a tool result in context
+
+- **WHEN** an eligible request carries native trace UUIDs, a tool call and its result, and its account returns an output-free capacity error with a retry hint of at least 60 seconds
+- **THEN** the HTTP bridge SHALL replay the full request on an eligible alternate account under the same model and preserve one downstream response lifecycle.
+
+#### Scenario: Native thread locality on a long capacity wait
+
+- **WHEN** an accepted, self-contained native thread request without an operation or owner pin receives an explicit overload delay of at least 60 seconds
+- **THEN** replacement selection SHALL exclude the refusing account and each previously tried account, resolve the thread's legacy owner normally and stop if no eligible alternate can be selected.
+
+#### Scenario: Two consecutive output-free refusals
+- **WHEN** an eligible alternate also reports overload before producing output
+- **THEN** the bridge SHALL attempt at most one more eligible account within the original deadline, prioritizing healthy accounts and remaining quota within the eligible routing tier.
+- **AND** the client SHALL see one response lifecycle and the last refusal if the attempts are exhausted.
+
+### Requirement: Capacity fallback preserves upstream refusal
+The native Codex HTTP bridge SHALL forward the original capacity terminal, including its retry hint, when a long-delay replay selects no alternate account.
+
+#### Scenario: No eligible alternate
+- **WHEN** a portable accepted thread receives an output-free overload with a long retry hint and no alternate account is eligible
+- **THEN** the client receives the original capacity error under the accepted response ID.
+
+#### Scenario: Sequenced metadata on a direct WebSocket
+- **WHEN** a direct WebSocket forwards sequenced response.created and response.metadata before the capacity terminal
+- **THEN** the proxy forwards the terminal without replaying the request.
