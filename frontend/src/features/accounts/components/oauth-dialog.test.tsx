@@ -88,6 +88,16 @@ describe("OauthDialog", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([undefined, "alice+work@example.com"])("opens the browser flow with the intended login hint (%s)", (email) => {
+    const authorizationUrl = "https://auth.openai.com/oauth/authorize?state=abc&code_challenge=xyz";
+    render(<OauthDialog open state={{ ...browserPendingState, authorizationUrl }} accountEmail={email}
+      onOpenChange={vi.fn()} onStart={vi.fn()} onComplete={vi.fn()} onManualCallback={vi.fn()} onReset={vi.fn()} />);
+    const expected = new URL(authorizationUrl);
+    if (email) expected.searchParams.set("login_hint", email);
+    expect(screen.getByRole("link", { name: /open sign-in page/i })).toHaveAttribute("href", expected.href);
+    expect(screen.getByText(expected.href)).toBeInTheDocument();
+  });
+
   it("keeps the browser-stage copy button focused after keyboard activation", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);

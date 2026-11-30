@@ -289,6 +289,7 @@ export function AccountsPage() {
         <OauthDialog
           open={oauthDialog.open}
           state={oauth.state}
+          accountEmail={accounts.find((account) => account.accountId === oauthAccountId)?.email}
           onOpenChange={(open) => {
             oauthDialog.onOpenChange(open);
             if (!open) {

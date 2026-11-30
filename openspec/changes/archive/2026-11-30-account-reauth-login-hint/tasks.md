@@ -1,0 +1,2 @@
+- [x] Update the browser link and cover both account flows.
+- [x] Validate the dashboard and specification.
