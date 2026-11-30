@@ -29,6 +29,7 @@ from app.modules.limit_warmup.service import (
 from app.modules.proxy.account_cache import get_account_selection_cache
 from app.modules.proxy.load_balancer import background_recovery_state_from_account, effective_routing_tunables
 from app.modules.proxy.rate_limit_cache import get_rate_limit_headers_cache
+from app.modules.quota_push.service import deliver_quota_alerts
 from app.modules.request_logs.repository import RequestLogsRepository
 from app.modules.settings.repository import SettingsRepository
 from app.modules.usage import updater as usage_updater_module
@@ -173,6 +174,7 @@ class UsageRefreshScheduler:
     enabled: bool
     _next_account_index: int = 0
     _task: asyncio.Task[None] | None = None
+    _push_task: asyncio.Task[None] | None = None
     _stop: asyncio.Event = field(default_factory=asyncio.Event)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -183,9 +185,23 @@ class UsageRefreshScheduler:
             return
         self._stop.clear()
         self._task = asyncio.create_task(self._run_loop())
+        self._push_task = asyncio.create_task(self._run_quota_alerts())
+
+    async def _run_quota_alerts(self) -> None:
+        while not self._stop.is_set():
+            await asyncio.sleep(self.interval_seconds)
+            try:
+                await _get_leader_election().run_if_leader(deliver_quota_alerts)
+            except Exception:
+                logger.exception("Quota alert refresh failed")
 
     async def stop(self) -> None:
         self._stop.set()
+        if self._push_task is not None:
+            self._push_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._push_task
+            self._push_task = None
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

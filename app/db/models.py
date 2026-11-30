@@ -2253,6 +2253,15 @@ class RateLimitAttempt(Base):
     type: Mapped[str] = mapped_column(String(50), nullable=False)
 
 
+class QuotaPushSubscription(Base):
+    __tablename__ = "quota_push_subscriptions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    details: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    primary: Mapped[float | None] = mapped_column(Float)
+    weekly: Mapped[float | None] = mapped_column(Float)
+
+
 class QuotaPlannerSettings(Base):
     __tablename__ = "quota_planner_settings"
 

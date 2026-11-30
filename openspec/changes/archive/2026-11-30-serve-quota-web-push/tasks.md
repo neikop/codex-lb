@@ -1,0 +1,2 @@
+- [x] Implement registration, persistence, delivery and browser controls.
+- [x] Verify migration, milestone delivery and subscription lifecycle.
