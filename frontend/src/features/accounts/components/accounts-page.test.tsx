@@ -1,4 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { server } from "@/test/mocks/server";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -129,6 +131,7 @@ describe("AccountsPage", () => {
   afterEach(() => {
     localStorage.removeItem("codex-lb-account-sort");
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     useAuthStore.setState({ role: "admin", permissions: ADMIN_PERMISSIONS, canWrite: true });
   });
 
@@ -144,6 +147,58 @@ describe("AccountsPage", () => {
     expect(totals.getByText("23.3%")).toBeInTheDocument();
     expect(totals.getByText("1.8/3")).toBeInTheDocument();
     expect(totals.getByText("60%")).toBeInTheDocument();
+  });
+
+  it("registers this browser and unsubscribes it after opening Accounts again", async () => {
+    const user = userEvent.setup();
+    const endpoint = "https://web.push.apple.com/example";
+    const saved = vi.fn();
+    const removed = vi.fn();
+    const subscription = { endpoint, unsubscribe: vi.fn(), toJSON: () => ({ endpoint }) };
+    const manager = {
+      getSubscription: vi.fn().mockResolvedValue(null),
+      subscribe: vi.fn().mockResolvedValue(subscription),
+    };
+    const registration = { pushManager: manager };
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted", requestPermission: vi.fn().mockResolvedValue("granted") });
+    const serviceWorker = {
+      getRegistration: async () => registration,
+      register: vi.fn(),
+      ready: Promise.resolve(registration),
+    };
+    vi.spyOn(window, "navigator", "get").mockReturnValue(new Proxy(navigator, {
+      get(target, key) {
+        return key === "serviceWorker" ? serviceWorker : Reflect.get(target, key, target);
+      },
+    }));
+    server.use(
+      http.get("/api/quota-push/key", () => HttpResponse.json("vapid-key")),
+      http.put("/api/quota-push/subscription", async ({ request }) => {
+        saved(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete("/api/quota-push/subscription", async ({ request }) => {
+        removed(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    mockAccountsQuery([account({})]);
+    const checkbox = () => screen.getByRole("checkbox", { name: "Desktop alerts at 10% intervals" });
+    const view = render(<MemoryRouter><AccountsPage /></MemoryRouter>);
+    await waitFor(() => expect(checkbox()).toBeEnabled());
+    await user.click(checkbox());
+    await waitFor(() => expect(checkbox()).toBeChecked());
+    expect(manager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: "vapid-key" });
+    expect(saved).toHaveBeenCalledWith({ endpoint });
+    view.unmount();
+    manager.getSubscription.mockResolvedValue(subscription);
+    render(<MemoryRouter><AccountsPage /></MemoryRouter>);
+    await waitFor(() => expect(checkbox()).toBeChecked());
+    await user.click(checkbox());
+    await waitFor(() => expect(checkbox()).not.toBeChecked());
+    expect(removed).toHaveBeenCalledWith({ endpoint });
+    expect(subscription.unsubscribe).toHaveBeenCalledOnce();
   });
 
   it("keeps the list filter and pauses the displayed account independently of the detail selection", async () => {

@@ -27,9 +27,8 @@ import {
 import { useOauth } from "@/features/accounts/hooks/use-oauth";
 import { useSettings, useUpstreamProxyAdmin } from "@/features/settings/hooks/use-settings";
 import { useAccountQuotaDisplayStore } from "@/hooks/use-account-quota-display";
-import { quotaTextColor } from "@/utils/account-status";
-import { formatPercentNullable } from "@/utils/formatters";
-import type { AccountSummary, AccountAuthExportResponse } from "@/features/accounts/schemas";
+import { AccountQuotaTotals } from "@/features/accounts/components/account-quota-totals";
+import type { AccountAuthExportResponse } from "@/features/accounts/schemas";
 import { usePermission } from "@/features/auth/hooks/use-auth";
 import { getErrorMessageOrNull } from "@/utils/errors";
 
@@ -51,30 +50,6 @@ function readAccountSortMode(): AccountSortMode {
 }
 
 const LIST_EXPANDED_KEY = "codex-lb-accounts-list-expanded";
-
-function QuotaTotal({ accounts, window, label }: {
-  accounts: AccountSummary[];
-  window: "primaryRemainingPercent" | "secondaryRemainingPercent";
-  label: string;
-}) {
-  let total: number | null = null;
-  for (const account of accounts) {
-    const remaining = account.usage?.[window];
-    if (remaining != null) total = (total ?? 0) + remaining;
-  }
-  const percent = total === null ? null : total / accounts.length;
-  return (
-    <div className="flex items-baseline gap-2">
-      <dt>{label}</dt>
-      <dd className="flex items-baseline gap-1.5 font-semibold tabular-nums">
-        {total === null ? "--" : `${Number((total / 100).toFixed(2))}/${accounts.length}`}
-        {percent !== null && (
-          <span className={quotaTextColor(percent)}>{formatPercentNullable(percent, 1)}</span>
-        )}
-      </dd>
-    </div>
-  );
-}
 
 export function AccountsPage() {
   const { t } = useTranslation();
@@ -243,13 +218,7 @@ export function AccountsPage() {
           <h1 className="text-2xl font-semibold tracking-tight">{t("accounts.page.title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t("accounts.page.subtitle")}</p>
         </div>
-        <div role="group" aria-label={t("accounts.page.totalRemaining")}>
-          <p className="text-xs text-muted-foreground">{t("accounts.page.totalRemaining")}</p>
-          <dl className="mt-1 flex gap-5 text-sm">
-            <QuotaTotal accounts={accounts} window="primaryRemainingPercent" label="5h" />
-            <QuotaTotal accounts={accounts} window="secondaryRemainingPercent" label={t("common.quota.weekly")} />
-          </dl>
-        </div>
+        <AccountQuotaTotals accounts={accounts} />
       </header>
 
       {mutationError ? (

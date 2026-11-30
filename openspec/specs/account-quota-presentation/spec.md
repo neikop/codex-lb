@@ -2,7 +2,9 @@
 
 ## Purpose
 Governs how account quota windows are presented across the dashboard when an account does not fit the paid 5h/7d shape. Free accounts report a single monthly window, and rendering it as weekly produced wrong bars, trends, donut totals, and assigned-account badges. This capability keeps monthly-only accounts labelled as such, omits zero-credit accounts from window totals they cannot contribute to, and keeps quota refreshes visually stable.
+
 ## Requirements
+
 ### Requirement: Free-account quota surfaces are monthly-only
 
 When an account's normalized quota model is monthly-only, account-facing quota surfaces SHALL present only the monthly window and MUST NOT render synthetic 5h or 7d bars for that account.
@@ -71,3 +73,32 @@ unchanged.
 - **WHEN** a fresh valid percentage replaces the displayed percentage
 - **THEN** the quota surface displays the fresh percentage without animation
 
+### Requirement: Accounts quota milestone notifications
+
+The Accounts page SHALL offer opt-in desktop alerts. The service SHALL monitor total remaining 5h and weekly quota after the page closes and send one alert per window reaching or passing any 10% milestone from 10% through 90% in either direction. The first observation SHALL establish a silent baseline. Disabling alerts SHALL unsubscribe that browser.
+
+#### Scenario: Closed Accounts tab
+- **GIVEN** the browser has registered for alerts
+- **WHEN** a background quota observation decreases from 94% to 78% after the tab closes
+- **THEN** the service sends one 5h quota notification and an unchanged sample sends none
+
+#### Scenario: Quota falls across multiple thresholds
+- **WHEN** a 5h observation drops from 94% to 78%
+- **THEN** one alert shows the previous and current percentages
+
+#### Scenario: Accounts is open in the background
+- **WHEN** the user leaves Accounts open in a background tab
+- **THEN** server-side monitoring continues and the tab does not emit duplicate alerts
+
+#### Scenario: Weekly quota recovers
+- **WHEN** weekly quota increases from 15% to 90%
+- **THEN** the browser receives one weekly recovery alert
+
+### Requirement: Quota delivery survives ordinary dashboard session expiry
+
+An authorized browser subscription SHALL receive the quota windows and percentages inside the encrypted Web Push payload. Display SHALL work after normal dashboard session expiry without contacting the dashboard. Registration SHALL still require dashboard access.
+
+#### Scenario: Desktop alert after session expiry
+- **GIVEN** an authorized browser subscribed before its dashboard cookie expired
+- **WHEN** a monitored quota falls from 94% to 78%
+- **THEN** the service worker displays both values directly from the push message
