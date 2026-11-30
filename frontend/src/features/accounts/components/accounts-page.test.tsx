@@ -71,10 +71,11 @@ const { useUpstreamProxyAdmin } = await import("@/features/settings/hooks/use-se
 const mockedUseUpstreamProxyAdmin = useUpstreamProxyAdmin as unknown as ReturnType<typeof vi.fn>;
 
 function mockAccountsQuery(accounts: AccountSummary[]) {
+  const pauseMutation = idleMutation();
   mockedUseAccounts.mockReturnValue({
     accountsQuery: { data: accounts, error: null, refetch: vi.fn() },
     importMutation: idleMutation(),
-    pauseMutation: idleMutation(),
+    pauseMutation,
     resumeMutation: idleMutation(),
     probeMutation: idleMutation(),
     usageResetMutation: idleMutation(),
@@ -85,6 +86,7 @@ function mockAccountsQuery(accounts: AccountSummary[]) {
     routingPolicyMutation: idleMutation(),
     updateMutation: idleMutation(),
   } as unknown as ReturnType<typeof useAccounts>);
+  return { pauseMutation };
 }
 
 function idleMutation() {
@@ -127,6 +129,65 @@ describe("AccountsPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     useAuthStore.setState({ role: "admin", permissions: ADMIN_PERMISSIONS, canWrite: true });
+  });
+
+  it("shows full-account equivalents and their share of all accounts for each window", () => {
+    mockAccountsQuery([
+      account({ accountId: "first", usage: { primaryRemainingPercent: 20, secondaryRemainingPercent: 85 } }),
+      account({ accountId: "second", usage: { primaryRemainingPercent: 50, secondaryRemainingPercent: 95 } }),
+      account({ accountId: "unknown" }),
+    ]);
+    render(<MemoryRouter><AccountsPage /></MemoryRouter>);
+    const totals = within(screen.getByRole("group", { name: "Total remaining quota" }));
+    expect(totals.getByText("0.7/3")).toBeInTheDocument();
+    expect(totals.getByText("23.3%")).toBeInTheDocument();
+    expect(totals.getByText("1.8/3")).toBeInTheDocument();
+    expect(totals.getByText("60%")).toBeInTheDocument();
+  });
+
+  it("keeps the list filter and pauses the displayed account independently of the detail selection", async () => {
+    const user = userEvent.setup();
+    const { pauseMutation } = mockAccountsQuery([
+      account({ accountId: "first", displayName: "First" }),
+      account({
+        accountId: "second",
+        displayName: "Second",
+        usage: { primaryRemainingPercent: 45, secondaryRemainingPercent: 70 },
+      }),
+    ]);
+    render(<MemoryRouter initialEntries={["/accounts?selected=first"]}><AccountsPage /></MemoryRouter>);
+
+    const search = screen.getByRole("textbox", { name: "" });
+    await user.type(search, "Second");
+    await user.click(screen.getByRole("button", { name: "Expand list" }));
+
+    const row = within(screen.getByRole("article"));
+    expect(row.getByText("5h")).toBeInTheDocument();
+    expect(row.getByText("Weekly")).toBeInTheDocument();
+    await user.click(row.getByText("Second"));
+    expect(screen.getByRole("button", { name: "Collapse list" })).toBeInTheDocument();
+    await user.click(row.getByRole("button", { name: "Pause" }));
+    expect(pauseMutation.mutateAsync).toHaveBeenCalledWith("second");
+
+    await user.click(screen.getByRole("button", { name: "Collapse list" }));
+    expect(search).toHaveValue("Second");
+  });
+
+  it("restores the last list layout when Accounts mounts again", async () => {
+    const user = userEvent.setup();
+    mockAccountsQuery([account({})]);
+    const page = <MemoryRouter><AccountsPage /></MemoryRouter>;
+
+    const firstVisit = render(page);
+    await user.click(screen.getByRole("button", { name: "Expand list" }));
+    firstVisit.unmount();
+
+    const returnVisit = render(page);
+    await user.click(screen.getByRole("button", { name: "Collapse list" }));
+    returnVisit.unmount();
+
+    render(page);
+    expect(screen.getByRole("button", { name: "Expand list" })).toBeInTheDocument();
   });
 
   it("keeps the upstream-proxy admin query idle and hides OAuth help for read-only guests", () => {

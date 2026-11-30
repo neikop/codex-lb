@@ -38,6 +38,12 @@ export function evictUsersManageQueries(client: QueryClient = defaultQueryClient
 /** Installs the access watchers; returns the unsubscribe function. */
 export function installAccessCacheEviction(client: QueryClient = defaultQueryClient): () => void {
   return useAuthStore.subscribe((state, previous) => {
+    // These endpoints redact account identities according to accounts:write.
+    if (hasPermission(previous.permissions, "accounts:write") !== hasPermission(state.permissions, "accounts:write")) {
+      for (const queryKey of [["accounts", "list"], ["dashboard", "overview"], ["dashboard", "request-logs"]]) {
+        void client.resetQueries({ queryKey });
+      }
+    }
     if (previous.canWrite && !state.canWrite) {
       evictWriteOnlyQueries(client);
     }

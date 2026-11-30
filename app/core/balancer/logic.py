@@ -105,8 +105,8 @@ ROUTING_POLICY_BURN_FIRST = "burn_first"
 ROUTING_POLICY_PRESERVE = "preserve"
 TRAFFIC_CLASS_FOREGROUND = "foreground"
 TRAFFIC_CLASS_OPPORTUNISTIC = "opportunistic"
-PRESERVE_MIN_WEEKLY_FLOOR_PCT = 5.0
-PRESERVE_MIN_SHORT_WINDOW_FLOOR_PCT = 10.0
+PRESERVE_MIN_WEEKLY_FLOOR_PCT = 2.0
+PRESERVE_MIN_SHORT_WINDOW_FLOOR_PCT = 8.0
 NORMAL_LAST_ACCOUNT_EMERGENCY_FLOOR_PCT = 5.0
 RECENT_FOREGROUND_ACTIVITY_SECONDS = 30 * 60
 
@@ -298,6 +298,21 @@ def _remaining_pct(state: AccountState, *, secondary: bool) -> float | None:
     if used_pct is None:
         return None
     return max(0.0, 100.0 - min(100.0, used_pct))
+
+
+def _preserve_has_standard_quota_reserve(state: AccountState) -> bool:
+    """Return whether a preserve account remains above its hard quota floors.
+
+    Unknown windows remain eligible because the balancer cannot infer that a
+    quota floor has been crossed without a usage sample.
+    """
+    primary_remaining = _remaining_pct(state, secondary=False)
+    if primary_remaining is not None and primary_remaining <= PRESERVE_MIN_SHORT_WINDOW_FLOOR_PCT:
+        return False
+    secondary_remaining = _remaining_pct(state, secondary=True)
+    if secondary_remaining is not None and secondary_remaining <= PRESERVE_MIN_WEEKLY_FLOOR_PCT:
+        return False
+    return True
 
 
 def _seconds_until(reset_at: int | float | None, current: float) -> float | None:
@@ -618,6 +633,20 @@ def select_account(
         if not opportunistic_available:
             return SelectionResult(None, f"opportunistic burn window closed: {reason}")
         available = opportunistic_available
+
+    if (
+        traffic_class != TRAFFIC_CLASS_OPPORTUNISTIC
+        and not ignore_standard_quota
+        and not bypass_quota_exceeded
+    ):
+        available = [
+            state
+            for state in available
+            if _routing_policy(state) != ROUTING_POLICY_PRESERVE
+            or state.ignore_standard_quota
+            or (bypass_account_ids is not None and state.account_id in bypass_account_ids)
+            or _preserve_has_standard_quota_reserve(state)
+        ]
 
     if not available:
         in_error_backoff_ids = {state.account_id for state in in_error_backoff}

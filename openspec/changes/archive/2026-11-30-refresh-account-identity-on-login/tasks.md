@@ -1,0 +1,2 @@
+- [x] Reset identity-bearing queries at the permission boundary.
+- [x] Verify guest to admin and admin to guest transitions.

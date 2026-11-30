@@ -28,42 +28,46 @@ import type {
 } from "@/features/accounts/schemas";
 import { formatSingleUnitRemaining } from "@/utils/formatters";
 
-export type AccountActionsProps = {
+export type SharedAccountActionsProps = {
   account: AccountSummary;
   busy: boolean;
   readOnly?: boolean;
   onPause: (accountId: string) => void;
   onResume: (accountId: string) => void;
-  onProbe: (accountId: string) => void;
   onDelete: (accountId: string) => void;
   onReauth: () => void;
-  onExportAuth: (accountId: string) => void;
   onResetCredit: (accountId: string) => void;
   showResetCreditExpiryBadge?: boolean;
-  onSecurityWorkAuthorizedChange: (accountId: string, enabled: boolean) => void;
-  onLimitWarmupChange: (accountId: string, enabled: boolean) => void;
   onRoutingPolicyChange: (
     accountId: string,
     routingPolicy: AccountRoutingPolicy,
   ) => void;
 };
 
-export function AccountActions({
-  account,
-  busy,
-  readOnly = false,
-  onPause,
-  onResume,
-  onProbe,
-  onDelete,
-  onReauth,
-  onExportAuth,
-  onResetCredit,
-  showResetCreditExpiryBadge = true,
-  onSecurityWorkAuthorizedChange,
-  onLimitWarmupChange,
-  onRoutingPolicyChange,
-}: AccountActionsProps) {
+export type AccountActionsProps = SharedAccountActionsProps & (
+  | { compact: true }
+  | {
+      compact?: false;
+      onProbe: (accountId: string) => void;
+      onExportAuth: (accountId: string) => void;
+      onSecurityWorkAuthorizedChange: (accountId: string, enabled: boolean) => void;
+      onLimitWarmupChange: (accountId: string, enabled: boolean) => void;
+    }
+);
+
+export function AccountActions(props: AccountActionsProps) {
+  const {
+    account,
+    busy,
+    readOnly = false,
+    onPause,
+    onResume,
+    onDelete,
+    onReauth,
+    onResetCredit,
+    showResetCreditExpiryBadge = true,
+    onRoutingPolicyChange,
+  } = props;
   const { t } = useTranslation();
   // Credential export is its own permission (`accounts:export`), not part of account writes.
   const canExport = usePermission("accounts:export");
@@ -87,7 +91,7 @@ export function AccountActions({
     showOperatorRecoveryAction;
 
   return (
-    <div className="space-y-3 border-t pt-4">
+    <div className={props.compact ? "mt-2 space-y-3 pt-2" : "space-y-3 border-t pt-4"}>
       {!showOperatorRecoveryAction ? (
         <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3 sm:flex-row sm:items-center sm:gap-3">
           <div className="flex min-w-0 items-center gap-2 text-sm font-medium sm:min-w-36">
@@ -120,24 +124,26 @@ export function AccountActions({
         </div>
       ) : null}
 
-      <label
-        htmlFor={`security-work-authorized-${account.accountId}`}
-        className="flex min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-2"
-      >
-        <span className="flex min-w-0 items-center gap-2 text-xs font-medium">
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate">{t("accounts.actions.trustedAccess")}</span>
-        </span>
-        <Switch
-          id={`security-work-authorized-${account.accountId}`}
-          className="shrink-0"
-          checked={account.securityWorkAuthorized ?? false}
-          disabled={busy || readOnly}
-          onCheckedChange={(checked) =>
-            onSecurityWorkAuthorizedChange(account.accountId, checked)
-          }
-        />
-      </label>
+      {!props.compact && (
+        <label
+          htmlFor={`security-work-authorized-${account.accountId}`}
+          className="flex min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-2"
+        >
+          <span className="flex min-w-0 items-center gap-2 text-xs font-medium">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate">{t("accounts.actions.trustedAccess")}</span>
+          </span>
+          <Switch
+            id={`security-work-authorized-${account.accountId}`}
+            className="shrink-0"
+            checked={account.securityWorkAuthorized ?? false}
+            disabled={busy || readOnly}
+            onCheckedChange={(checked) =>
+              props.onSecurityWorkAuthorizedChange(account.accountId, checked)
+            }
+          />
+        </label>
+      )}
 
       <div className="flex flex-wrap gap-2">
         {canResume ? (
@@ -165,11 +171,11 @@ export function AccountActions({
           </Button>
         )}
 
-        {showOperatorRecoveryAction ? (
+        {(props.compact || showOperatorRecoveryAction) ? (
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant={showOperatorRecoveryAction ? "destructive" : "outline"}
             className="h-8 gap-1.5 text-xs"
             onClick={onReauth}
             disabled={busy || readOnly}
@@ -179,57 +185,61 @@ export function AccountActions({
           </Button>
         ) : null}
 
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-8 gap-1.5 text-xs"
-          onClick={() => onProbe(account.accountId)}
-          disabled={probeDisabled}
-        >
-          <Activity className="h-3.5 w-3.5" />
-          {t("accounts.actions.forceProbe")}
-        </Button>
+        {!props.compact && (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 text-xs"
+              onClick={() => props.onProbe(account.accountId)}
+              disabled={probeDisabled}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              {t("accounts.actions.forceProbe")}
+            </Button>
 
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-8 gap-1.5 text-xs"
-          onClick={() =>
-            onLimitWarmupChange(account.accountId, !account.limitWarmupEnabled)
-          }
-          disabled={busy || readOnly}
-        >
-          <Zap className="h-3.5 w-3.5" />
-          {account.limitWarmupEnabled ? t("accounts.actions.disableWarmup") : t("accounts.actions.enableWarmup")}
-        </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 text-xs"
+              onClick={() =>
+                props.onLimitWarmupChange(account.accountId, !account.limitWarmupEnabled)
+              }
+              disabled={busy || readOnly}
+            >
+              <Zap className="h-3.5 w-3.5" />
+              {account.limitWarmupEnabled ? t("accounts.actions.disableWarmup") : t("accounts.actions.enableWarmup")}
+            </Button>
 
-        {canExport ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs"
-            onClick={() => onExportAuth(account.accountId)}
-            disabled={busy || readOnly}
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t("common.actions.export")}
-          </Button>
-        ) : null}
+            {canExport ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => props.onExportAuth(account.accountId)}
+                disabled={busy || readOnly}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t("common.actions.export")}
+              </Button>
+            ) : null}
+          </>
+        )}
 
-        {hasResetCredits ? (
+        {(hasResetCredits || props.compact) ? (
           <Button
             type="button"
             size="sm"
             variant="outline"
             className="relative h-8 gap-1.5 pr-8 text-xs"
             onClick={() => onResetCredit(account.accountId)}
-            disabled={resetCreditDisabled}
+            disabled={resetCreditDisabled || !hasResetCredits}
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            {t("accounts.actions.resetWithCount", { count: availableResetCredits })}
+            {hasResetCredits ? t("accounts.actions.resetWithCount", { count: availableResetCredits }) : t("common.actions.reset")}
             {resetCountdown ? (
               <span
                 aria-hidden="true"
@@ -249,8 +259,8 @@ export function AccountActions({
         <Button
           type="button"
           size="sm"
-          variant="destructive"
-          className="h-8 gap-1.5 text-xs"
+          variant="outline"
+          className="h-8 gap-1.5 border-destructive/50 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive dark:border-destructive/50 dark:hover:bg-destructive/10"
           onClick={() => onDelete(account.accountId)}
           disabled={busy || readOnly}
         >

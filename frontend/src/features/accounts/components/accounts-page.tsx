@@ -7,6 +7,7 @@ import { AlertMessage } from "@/components/alert-message";
 import { LoadingOverlay } from "@/components/layout/loading-overlay";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useDialogState } from "@/hooks/use-dialog-state";
+import { AccountActions, type SharedAccountActionsProps } from "@/features/accounts/components/account-actions";
 import { AccountDetail } from "@/features/accounts/components/account-detail";
 import { AccountList } from "@/features/accounts/components/account-list";
 import { AccountsSkeleton } from "@/features/accounts/components/accounts-skeleton";
@@ -25,7 +26,9 @@ import {
 import { useOauth } from "@/features/accounts/hooks/use-oauth";
 import { useSettings, useUpstreamProxyAdmin } from "@/features/settings/hooks/use-settings";
 import { useAccountQuotaDisplayStore } from "@/hooks/use-account-quota-display";
-import type { AccountAuthExportResponse } from "@/features/accounts/schemas";
+import { quotaTextColor } from "@/utils/account-status";
+import { formatPercentNullable } from "@/utils/formatters";
+import type { AccountSummary, AccountAuthExportResponse } from "@/features/accounts/schemas";
 import { usePermission } from "@/features/auth/hooks/use-auth";
 import { getErrorMessageOrNull } from "@/utils/errors";
 
@@ -35,10 +38,43 @@ const OauthDialog = lazy(() =>
   })),
 );
 
+const LIST_EXPANDED_KEY = "codex-lb-accounts-list-expanded";
+
+function QuotaTotal({ accounts, window, label }: {
+  accounts: AccountSummary[];
+  window: "primaryRemainingPercent" | "secondaryRemainingPercent";
+  label: string;
+}) {
+  let total: number | null = null;
+  for (const account of accounts) {
+    const remaining = account.usage?.[window];
+    if (remaining != null) total = (total ?? 0) + remaining;
+  }
+  const percent = total === null ? null : total / accounts.length;
+  return (
+    <div className="flex items-baseline gap-2">
+      <dt>{label}</dt>
+      <dd className="flex items-baseline gap-1.5 font-semibold tabular-nums">
+        {total === null ? "--" : `${Number((total / 100).toFixed(2))}/${accounts.length}`}
+        {percent !== null && (
+          <span className={quotaTextColor(percent)}>{formatPercentNullable(percent, 1)}</span>
+        )}
+      </dd>
+    </div>
+  );
+}
+
 export function AccountsPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [accountSortMode, setAccountSortMode] = useState<AccountSortMode>(DEFAULT_ACCOUNT_SORT_MODE);
+  const [expanded, setExpanded] = useState(() => {
+    try {
+      return window.localStorage.getItem(LIST_EXPANDED_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
   const [oauthAccountId, setOauthAccountId] = useState<string | null>(null);
   const {
     accountsQuery,
@@ -117,7 +153,7 @@ export function AccountsPage() {
         : null,
     [accounts, resolvedSelectedAccountId],
   );
-  const resetCreditsQuery = useAccountUsageResetCredits(selectedAccount?.accountId ?? null);
+  const resetCreditsQuery = useAccountUsageResetCredits(expanded ? null : selectedAccount?.accountId ?? null);
 
   const mutationBusy =
     importMutation.isPending ||
@@ -151,15 +187,50 @@ export function AccountsPage() {
     getErrorMessageOrNull(accountBindingMutation.error) ||
     getErrorMessageOrNull(testEndpointMutation.error);
 
+  const rowActions = {
+    busy: mutationBusy,
+    readOnly: !canWrite,
+    onPause: (accountId) => void pauseMutation.mutateAsync(accountId),
+    onResume: (accountId) => void resumeMutation.mutateAsync(accountId),
+    onRoutingPolicyChange: (accountId, routingPolicy) =>
+      void routingPolicyMutation.mutateAsync({ accountId, routingPolicy }),
+    onDelete: (accountId) => deleteDialog.show(accountId),
+    onResetCredit: (accountId) => {
+      const account = accounts.find((item) => item.accountId === accountId);
+      resetCreditDialog.show({ accountId, availableResetCredits: account?.availableResetCredits ?? 0 });
+    },
+    showResetCreditExpiryBadge,
+  } satisfies Omit<SharedAccountActionsProps, "account" | "onReauth">;
+
+  function changeListLayout(nextExpanded: boolean) {
+    setExpanded(nextExpanded);
+    try {
+      window.localStorage.setItem(LIST_EXPANDED_KEY, String(nextExpanded));
+    } catch {
+      // The layout still works for this visit when storage is unavailable.
+    }
+  }
+
+  function reauthenticate(accountId: string) {
+    setOauthAccountId(accountId);
+    oauthDialog.show();
+  }
+
   return (
     <div className="animate-fade-in-up space-y-6">
-      {/* Page header */}
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{t("accounts.page.title")}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t("accounts.page.subtitle")}
-        </p>
-      </div>
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("accounts.page.title")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t("accounts.page.subtitle")}</p>
+        </div>
+        <div role="group" aria-label={t("accounts.page.totalRemaining")}>
+          <p className="text-xs text-muted-foreground">{t("accounts.page.totalRemaining")}</p>
+          <dl className="mt-1 flex gap-5 text-sm">
+            <QuotaTotal accounts={accounts} window="primaryRemainingPercent" label="5h" />
+            <QuotaTotal accounts={accounts} window="secondaryRemainingPercent" label={t("common.quota.weekly")} />
+          </dl>
+        </div>
+      </header>
 
       {mutationError ? (
         <AlertMessage variant="error">{mutationError}</AlertMessage>
@@ -170,7 +241,7 @@ export function AccountsPage() {
       ) : (
         <div
           data-testid="accounts-layout"
-          className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]"
+          className={expanded ? "min-w-0" : "grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]"}
         >
           <div
             data-testid="accounts-list-panel"
@@ -183,7 +254,14 @@ export function AccountsPage() {
               <AccountList
                 accounts={accounts}
                 selectedAccountId={resolvedSelectedAccountId}
-                onSelect={handleSelectAccount}
+                expanded={expanded}
+                onToggleExpanded={() => changeListLayout(!expanded)}
+                renderActions={(account) => (
+                  <AccountActions {...rowActions} account={account} compact onReauth={() => reauthenticate(account.accountId)} />
+                )}
+                onSelect={(id) => {
+                  handleSelectAccount(id);
+                }}
                 sortMode={accountSortMode}
                 onSortModeChange={setAccountSortMode}
                 showResetCreditBadges={showResetCreditBadges}
@@ -197,45 +275,24 @@ export function AccountsPage() {
             </div>
           </div>
 
-          <AccountDetail
+          {!expanded && <AccountDetail
             account={selectedAccount}
             showAccountId={selectedAccount?.isEmailDuplicate === true}
-            busy={mutationBusy}
-            readOnly={!canWrite}
-            onPause={(accountId) => void pauseMutation.mutateAsync(accountId)}
-            onResume={(accountId) => void resumeMutation.mutateAsync(accountId)}
+            {...rowActions}
             onProbe={(accountId) => void probeMutation.mutateAsync({ accountId })}
             onResetUsage={(accountId) => usageResetDialog.show(accountId)}
             onSetAlias={(accountId, alias) =>
               setAliasMutation.mutateAsync({ accountId, alias })
             }
-            onDelete={(accountId) => deleteDialog.show(accountId)}
-            onReauth={() => {
-              setOauthAccountId(selectedAccount?.accountId ?? null);
-              oauthDialog.show();
-            }}
+            onReauth={() => selectedAccount && reauthenticate(selectedAccount.accountId)}
             onExportAuth={(accountId) => {
               void exportAuthMutation
                 .mutateAsync(accountId)
                 .then((result) => exportDialog.show(result))
                 .catch(() => null);
             }}
-            onResetCredit={(accountId) => {
-              const account = accountsQuery.data?.find((item) => item.accountId === accountId);
-              resetCreditDialog.show({
-                accountId,
-                availableResetCredits: account?.availableResetCredits ?? 0,
-              });
-            }}
-            showResetCreditExpiryBadge={showResetCreditExpiryBadge}
             onLimitWarmupChange={(accountId, enabled) =>
               void limitWarmupMutation.mutateAsync({ accountId, enabled })
-            }
-            onRoutingPolicyChange={(accountId, routingPolicy) =>
-              void routingPolicyMutation.mutateAsync({
-                accountId,
-                routingPolicy,
-              })
             }
             onSecurityWorkAuthorizedChange={(accountId, enabled) =>
               void updateMutation.mutateAsync({
@@ -251,7 +308,7 @@ export function AccountsPage() {
             resetCredits={resetCreditsQuery.data?.rateLimitResetCredits ?? null}
             resetCreditsLoading={resetCreditsQuery.isFetching}
             resetCreditsUnavailable={!!resetCreditsQuery.error}
-          />
+          />}
         </div>
       )}
 

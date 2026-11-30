@@ -26,6 +26,7 @@ import {
 export type AccountListItemProps = {
   account: AccountSummary;
   selected: boolean;
+  expanded?: boolean;
   showAccountId?: boolean;
   showResetCreditBadge?: boolean;
   onSelect: (accountId: string) => void;
@@ -34,6 +35,7 @@ export type AccountListItemProps = {
 export function AccountListItem({
   account,
   selected,
+  expanded = false,
   showAccountId = false,
   showResetCreditBadge = true,
   onSelect,
@@ -76,9 +78,9 @@ export function AccountListItem({
   const monthlyOnly = hasMonthlyWindow && !hasPrimaryWindow && !hasSecondaryWindow;
   const showMonthlyRow = monthlyOnly;
   const showPrimaryRow =
-    !monthlyOnly && hasPrimaryWindow && (quotaDisplay !== "weekly" || !hasSecondaryWindow);
+    expanded || (!monthlyOnly && hasPrimaryWindow && (quotaDisplay !== "weekly" || !hasSecondaryWindow));
   const showSecondaryRow =
-    !monthlyOnly && hasSecondaryWindow && (quotaDisplay !== "5h" || !hasPrimaryWindow);
+    expanded || (!monthlyOnly && hasSecondaryWindow && (quotaDisplay !== "5h" || !hasPrimaryWindow));
   const visibleQuotaRows = Number(showPrimaryRow) + Number(showSecondaryRow) + Number(showMonthlyRow);
   const showRoutingPolicy = status !== "reauth" && status !== "deactivated";
   const warmupLabel = account.limitWarmupEnabled ? t("accounts.listItem.warmupOn") : t("accounts.listItem.warmupOff");
@@ -119,6 +121,11 @@ export function AccountListItem({
           <p className="truncate text-xs text-muted-foreground" title={showAccountId ? t("accounts.detail.accountIdTitle", { accountId: account.accountId }) : undefined}>
             {emailSubtitle ? <><span className={blurred ? "privacy-blur" : undefined}>{emailSubtitle}</span> | {slotSubtitle}{idSuffix}</> : <>{slotSubtitle}{idSuffix}</>}
           </p>
+          {expanded && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("accounts.list.dateAdded", { date: formatDateTimeInline(account.createdAt, dateDisplayFormat) })}
+            </p>
+          )}
         </div>
         {showRoutingPolicy ? (
           <RoutingPolicyBadge

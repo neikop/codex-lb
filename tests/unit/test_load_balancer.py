@@ -240,6 +240,60 @@ def test_select_account_falls_back_to_preserve_policy_when_needed():
     assert result.account.account_id == "review"
 
 
+def test_select_account_excludes_preserve_account_at_primary_quota_floor():
+    states = [
+        AccountState(
+            "preserve",
+            AccountStatus.ACTIVE,
+            used_percent=92.0,
+            secondary_used_percent=10.0,
+            routing_policy="preserve",
+        ),
+        AccountState("normal", AccountStatus.ACTIVE, used_percent=20.0, secondary_used_percent=20.0),
+    ]
+
+    result = select_account(states, routing_strategy="usage_weighted")
+
+    assert result.account is not None
+    assert result.account.account_id == "normal"
+
+
+def test_select_account_excludes_preserve_account_at_weekly_quota_floor():
+    states = [
+        AccountState(
+            "preserve",
+            AccountStatus.ACTIVE,
+            used_percent=10.0,
+            secondary_used_percent=98.0,
+            routing_policy="preserve",
+        ),
+        AccountState("normal", AccountStatus.ACTIVE, used_percent=20.0, secondary_used_percent=20.0),
+    ]
+
+    result = select_account(states, routing_strategy="usage_weighted")
+
+    assert result.account is not None
+    assert result.account.account_id == "normal"
+
+
+def test_select_account_preserve_floor_does_not_block_additional_quota_bypass():
+    states = [
+        AccountState(
+            "preserve",
+            AccountStatus.ACTIVE,
+            used_percent=92.0,
+            secondary_used_percent=98.0,
+            routing_policy="preserve",
+            ignore_standard_quota=True,
+        ),
+    ]
+
+    result = select_account(states, routing_strategy="usage_weighted")
+
+    assert result.account is not None
+    assert result.account.account_id == "preserve"
+
+
 def test_select_account_treats_unknown_routing_policy_as_normal():
     states = [
         AccountState("review", AccountStatus.ACTIVE, used_percent=1.0, routing_policy="preserve"),

@@ -2,7 +2,9 @@
 
 ## Purpose
 Defines how the proxy chooses which account serves a request and how upstream feedback changes that choice. It covers the selection strategies operators can pick (relative availability, sequential and reset drain, single-account, manual and additional-quota policies, reset-window preference), how rate-limit, overload, and error signals scope penalties to the responsible account, and which of those signals must be shared across replicas versus kept replica-local. The goal is to spend pooled quota deliberately while never leaving a request routed to an account that cannot serve it.
+
 ## Requirements
+
 ### Requirement: Relative availability routing
 
 The proxy account selector SHALL support a `relative_availability` routing strategy. The strategy SHALL evaluate only accounts that have passed the existing eligibility, health-tier, model-plan, quota, cooldown, circuit-breaker, and budget-safety gates. Re-authentication-required accounts SHALL be treated as hard-blocked routing candidates, the same as paused and deactivated accounts. For each candidate, it SHALL compute a raw score from remaining secondary-window credits divided by seconds until the secondary-window reset, using bounded fallbacks for unknown or near-immediate reset times, and SHALL select from the highest weighted candidates according to the configured power and top-K cutoff.
@@ -1231,3 +1233,37 @@ When upstream answers a stream dispatch for a selected account with HTTP 429 who
 - **THEN** the burst cooldown for account A is engaged immediately, before the replacement dispatch or backoff wait
 - **AND** the deferred transient penalty, written after settlement, does not extend the cooldown deadline
 
+### Requirement: Preserve accounts keep standard quota floors
+
+Canonical selection MUST apply the configured standard-quota floors to accounts whose effective routing policy is `preserve`.
+
+#### Scenario: Primary floor blocks preserve account
+
+- **GIVEN** a preserve account has 8% or less remaining in its primary 5h window
+- **WHEN** standard-quota traffic selects an account
+- **THEN** the preserve account is excluded from the candidate pool
+
+#### Scenario: Weekly floor blocks preserve account
+
+- **GIVEN** a preserve account has 2% or less remaining in its secondary weekly window
+- **WHEN** standard-quota traffic selects an account
+- **THEN** the preserve account is excluded from the candidate pool
+
+#### Scenario: Preserve account above floors remains eligible
+
+- **GIVEN** a preserve account has more than 8% primary quota and more than 2% weekly quota remaining
+- **WHEN** standard-quota traffic selects an account
+- **THEN** the floor rule does not exclude the preserve account
+
+#### Scenario: Unknown usage does not invent a block
+
+- **GIVEN** a preserve account has no known value for one quota window
+- **WHEN** standard-quota traffic selects an account
+- **THEN** the unknown window alone does not exclude the preserve account
+
+#### Scenario: Additional quota bypass keeps preserve account eligible
+
+- **GIVEN** a preserve account is below a standard quota floor
+- **AND** the request explicitly bypasses standard quota for an additional quota
+- **WHEN** the additional-quota pool selects an account
+- **THEN** standard quota floors do not exclude the account

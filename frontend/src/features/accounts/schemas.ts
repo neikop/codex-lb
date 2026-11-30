@@ -66,6 +66,7 @@ export const AccountAdditionalQuotaSchema = z.object({
 });
 
 export const AccountSummarySchema = z.object({
+  createdAt: z.iso.datetime({ offset: true }).nullish(),
   accountId: z.string(),
   chatgptAccountId: z.string().nullable().optional(),
   email: z.string(),

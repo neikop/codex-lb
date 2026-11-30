@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronUp, Plus, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, Maximize2, Minimize2, Plus, Search } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,9 @@ export type AccountListProps = {
   onSortModeChange?: (sortMode: AccountSortMode) => void;
   showResetCreditBadges?: boolean;
   readOnly?: boolean;
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
+  renderActions?: (account: AccountSummary) => ReactNode;
 };
 
 export function AccountList({
@@ -49,6 +52,9 @@ export function AccountList({
   onSortModeChange,
   showResetCreditBadges = true,
   readOnly = false,
+  expanded = false,
+  onToggleExpanded,
+  renderActions,
 }: AccountListProps) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
@@ -78,9 +84,9 @@ export function AccountList({
   }, [accounts, quotaDisplay, search, statusFilter, activeSortMode]);
 
   return (
-    <div className="flex max-h-[calc(100dvh-15rem)] min-h-0 min-w-0 flex-1 flex-col space-y-3">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div className="relative min-w-0 sm:col-span-2">
+    <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col space-y-3", !expanded && "max-h-[calc(100dvh-15rem)]")}>
+      <div className={cn("grid grid-cols-1 gap-2 sm:grid-cols-2", expanded && "lg:grid-cols-[minmax(12rem,1fr)_12rem_14rem]")}>
+        <div className={cn("relative min-w-0 sm:col-span-2", expanded && "lg:col-span-1")}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/60" aria-hidden />
           <Input
             placeholder={t("accounts.list.searchPlaceholder")}
@@ -127,6 +133,12 @@ export function AccountList({
       </div>
 
       <div className={cn("flex flex-wrap items-center gap-3", readOnly ? "justify-end" : "justify-between")}>
+        {onToggleExpanded && (
+          <Button type="button" variant="outline" size="sm" aria-expanded={expanded} onClick={onToggleExpanded}>
+            {expanded ? <Minimize2 /> : <Maximize2 />}
+            {t(expanded ? "accounts.list.collapse" : "accounts.list.expand")}
+          </Button>
+        )}
         {readOnly ? null : (
           <Button
             type="button"
@@ -154,7 +166,9 @@ export function AccountList({
       {helpOpen && !readOnly ? <WindowsOauthHelp /> : null}
 
       <div
-        className="flex-1 min-h-0 space-y-1 overflow-y-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className={expanded && filtered.length
+          ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-3"
+          : "flex-1 min-h-0 space-y-1 overflow-y-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}
         data-testid="account-list-scroll-region"
       >
         {filtered.length === 0 ? (
@@ -167,16 +181,25 @@ export function AccountList({
             </p>
           </div>
         ) : (
-          filtered.map((account) => (
-            <AccountListItem
-              key={account.accountId}
-              account={account}
-              selected={account.accountId === selectedAccountId}
-              showAccountId={account.isEmailDuplicate === true}
-              showResetCreditBadge={showResetCreditBadges}
-              onSelect={onSelect}
-            />
-          ))
+          filtered.map((account) => {
+            const item = (
+              <AccountListItem
+                key={account.accountId}
+                account={account}
+                expanded={expanded}
+                selected={account.accountId === selectedAccountId}
+                showAccountId={account.isEmailDuplicate === true}
+                showResetCreditBadge={showResetCreditBadges}
+                onSelect={onSelect}
+              />
+            );
+            return expanded ? (
+              <article key={account.accountId} className="min-w-0 rounded-lg border p-2">
+                {item}
+                {renderActions?.(account)}
+              </article>
+            ) : item;
+          })
         )}
       </div>
 
