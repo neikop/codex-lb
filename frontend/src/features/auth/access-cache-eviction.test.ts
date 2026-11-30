@@ -1,5 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { installAccessCacheEviction } from "@/features/auth/access-cache-eviction";
 import { useAuthStore } from "@/features/auth/hooks/use-auth";
@@ -77,6 +77,32 @@ describe("installAccessCacheEviction", () => {
     expect(client.getQueryData(["dashboard-users", "list"])).toEqual([{ id: "u1" }]);
     unsubscribe();
     useAuthStore.setState({ user: null, permissions: ["read", "write"] });
+  });
+
+  it("refreshes visible account identities on admin login and clears them on return to guest", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const key = ["accounts", "list"];
+    const masked = "a***@example.com";
+    const full = "admin@example.com";
+    useAuthStore.setState({ permissions: ["read"] });
+    client.setQueryData(key, masked);
+    client.setQueryData(["dashboard", "overview", "7d"], masked);
+    const queryFn = () => useAuthStore.getState().permissions.includes("accounts:write:all") ? full : masked;
+    const stopObserving = new QueryObserver(client, { queryKey: key, queryFn }).subscribe(() => {});
+    const stopWatching = installAccessCacheEviction(client);
+    try {
+      useAuthStore.setState({ permissions: ["read", "accounts:write:all"] });
+      await vi.waitFor(() => expect(client.getQueryData(key)).toBe(full));
+      expect(client.getQueryData(["dashboard", "overview", "7d"])).toBeUndefined();
+
+      useAuthStore.setState({ permissions: ["read"] });
+      expect(client.getQueryData(key)).toBeUndefined();
+      await vi.waitFor(() => expect(client.getQueryData(key)).toBe(masked));
+    } finally {
+      stopWatching();
+      stopObserving();
+      client.clear();
+    }
   });
 
   it("stops watching after unsubscribe", () => {

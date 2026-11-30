@@ -1,0 +1,3 @@
+- [x] Expose the account creation timestamp.
+- [x] Extend the Accounts list and reuse account actions and confirmation flows.
+- [x] Verify target-account behavior and validate specifications.

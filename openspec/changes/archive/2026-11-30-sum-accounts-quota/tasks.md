@@ -1,0 +1,2 @@
+- [x] Display account quota totals and update the delete button.
+- [x] Verify aggregation and the Accounts page.
