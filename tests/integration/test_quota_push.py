@@ -34,14 +34,14 @@ async def test_quota_push_subscription_lifecycle(async_client, monkeypatch):
     key = (await async_client.get("/api/quota-push/key")).json()
     assert len(key) == 87 and (await async_client.get("/api/quota-push/key")).json() == key
     assert (await async_client.put(path, json=sub)).status_code == 204
-    sample.return_value = (78, 90)
+    sample.return_value = (78, 12)
     assert (await async_client.put(path, json=sub)).status_code == 204
     await service.deliver_quota_alerts()
     await service.deliver_quota_alerts()
     await service.deliver_quota_alerts()
     assert send.await_count == 2
     assert send.await_args is not None
-    assert json.loads(send.await_args.args[2]) == {"5h": [94, 78], "Weekly": [12, 90]}
+    assert json.loads(send.await_args.args[2]) == {"5h": [94, 78], "Weekly": [12, 12]}
     sample.return_value = (69, 90)
     await service.deliver_quota_alerts()
     await service.deliver_quota_alerts()
@@ -148,7 +148,7 @@ async def test_telegram_quota_without_subscribed_browser(async_client, tmp_path,
     config.write_bytes(TokenEncryptor().encrypt('{"token":"test","chat_id":123}'))
     monkeypatch.setattr(service, "destination_path", lambda: config)
     monkeypatch.setattr(telegram, "destination_path", lambda: config)
-    sample = AsyncMock(side_effect=[(94, 12), (78, 90), (78, 90)])
+    sample = AsyncMock(side_effect=[(94, 12), (94, 90), (94, 90)])
     monkeypatch.setattr(service, "remaining", sample)
     session = MagicMock()
     client = session.return_value.__aenter__.return_value
@@ -164,5 +164,5 @@ async def test_telegram_quota_without_subscribed_browser(async_client, tmp_path,
     client.post.assert_called_once()
     assert client.post.call_args.kwargs["json"] == {
         "chat_id": 123,
-        "text": "Codex LB · Quota\n5h: 94.0% → 78.0%\nWeekly: 12.0% → 90.0%",
+        "text": "Codex LB · Quota\n5h: 94.0%\nWeekly: 12.0% → 90.0%",
     }

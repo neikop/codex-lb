@@ -41,7 +41,10 @@ async def deliver_telegram(totals: Totals) -> None:
     if payload:
         lines = ["Codex LB · Quota"]
         for window, (before, after) in json.loads(payload).items():
-            lines.append(f"{window}: {before:.1f}% → {after:.1f}%")
+            value = "—" if after is None else f"{after:.1f}%"
+            if before is not None and after is not None and before != after:
+                value = f"{before:.1f}% → {value}"
+            lines.append(f"{window}: {value}")
         token = destination.token.get_secret_value()
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as client:

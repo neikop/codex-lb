@@ -1,0 +1,1 @@
+- [x] Include both windows and verify alerts triggered by a single crossing.
