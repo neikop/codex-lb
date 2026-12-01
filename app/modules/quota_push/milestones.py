@@ -4,10 +4,10 @@ type Totals = tuple[float | None, float | None]
 
 
 def notification(before: Totals, after: Totals) -> str | None:
-    changes = {}
-    for window, previous, current in zip(("5h", "Weekly"), before, after, strict=True):
+    windows = {"5h": (before[0], after[0]), "Weekly": (before[1], after[1])}
+    for previous, current in windows.values():
         if previous is None or current is None:
             continue
         if any(previous < mark <= current or current <= mark < previous for mark in range(10, 100, 10)):
-            changes[window] = [previous, current]
-    return json.dumps(changes) if changes else None
+            return json.dumps(windows)
+    return None

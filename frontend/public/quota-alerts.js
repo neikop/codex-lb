@@ -2,9 +2,11 @@
 self.addEventListener("push", (event) => {
   const changes = event.data.json();
   const percent = new Intl.NumberFormat(self.navigator.language, { maximumFractionDigits: 1, style: "percent" });
-  const body = Object.entries(changes).map(([window, [before, after]]) =>
-    `${window}   ${percent.format(before / 100)} → ${percent.format(after / 100)}`
-  ).join("\n");
+  const body = Object.entries(changes).map(([window, [before, after]]) => {
+    const current = after == null ? "—" : percent.format(after / 100);
+    const changed = before != null && after != null && before !== after;
+    return `${window}   ${changed ? percent.format(before / 100) + " → " : ""}${current}`;
+  }).join("\n");
   event.waitUntil(self.registration.showNotification("Codex LB · Quota", { body, tag: "quota-milestones" }));
 });
 
