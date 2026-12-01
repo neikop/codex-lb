@@ -11,7 +11,7 @@ For direct Codex traffic over HTTP or WebSocket, the reported buckets have these
 
 ## Dashboard
 
-On **Accounts**, select **Desktop alerts at 10% intervals** and grant browser notification permission to receive a desktop alert when total remaining 5h or weekly quota crosses a milestone from 10% to 90% in either direction. Once enabled on HTTPS or localhost, Web Push works with the Accounts tab closed. The Codex LB service must remain running and be able to reach the browser’s push provider. Notifications include the previous and current percentages even after the dashboard session expires. Opening Accounts or registering a new subscription requires dashboard access. Turn off the checkbox to unsubscribe that browser. [Quota presentation specification](../openspec/specs/account-quota-presentation/spec.md)
+On **Accounts**, select **Quota alerts** and grant browser notification permission to receive a desktop alert when total remaining 5h or weekly quota crosses a milestone from 10% to 90% in either direction. Once enabled on HTTPS or localhost, Web Push works with the Accounts tab closed. The Codex LB service must remain running and be able to reach the browser’s push provider. Notifications include the previous and current percentages even after the dashboard session expires. Opening Accounts or registering a new subscription requires dashboard access. Turn off the checkbox to unsubscribe that browser. [Quota presentation specification](../openspec/specs/account-quota-presentation/spec.md)
 
 The **Request Logs** token cell shows total tokens, with reported cached-input and reasoning counts underneath. Open **Details** to see the exact reported reasoning count and its relationship to output tokens.
 

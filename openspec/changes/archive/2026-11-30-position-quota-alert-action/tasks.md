@@ -1,0 +1,1 @@
+- [x] Move the control, update its caption and verify the Accounts UI tests.

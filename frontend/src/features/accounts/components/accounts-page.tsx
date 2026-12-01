@@ -1,3 +1,4 @@
+import { Maximize2, Minimize2 } from "lucide-react";
 import { Suspense, lazy, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
@@ -26,6 +27,8 @@ import {
 import { useOauth } from "@/features/accounts/hooks/use-oauth";
 import { useSettings, useUpstreamProxyAdmin } from "@/features/settings/hooks/use-settings";
 import { useAccountQuotaDisplayStore } from "@/hooks/use-account-quota-display";
+import { Button } from "@/components/ui/button";
+import { QuotaAlertControl } from "@/features/accounts/components/quota-alert-control";
 import { AccountQuotaTotals } from "@/features/accounts/components/account-quota-totals";
 import type { AccountAuthExportResponse } from "@/features/accounts/schemas";
 import { usePermission } from "@/features/auth/hooks/use-auth";
@@ -193,12 +196,28 @@ export function AccountsPage() {
 
   return (
     <div className="animate-fade-in-up space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+      <header className="flex items-start justify-between gap-6">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight">{t("accounts.page.title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t("accounts.page.subtitle")}</p>
         </div>
-        <AccountQuotaTotals accounts={accounts} />
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <div className="flex items-center gap-2">
+            <QuotaAlertControl />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              aria-label={t(expanded ? "accounts.list.collapse" : "accounts.list.expand")}
+              aria-expanded={expanded}
+              title={t(expanded ? "accounts.list.collapse" : "accounts.list.expand")}
+              onClick={() => changeListLayout(!expanded)}
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          </div>
+          <AccountQuotaTotals accounts={accounts} />
+        </div>
       </header>
 
       {mutationError ? (
@@ -224,7 +243,6 @@ export function AccountsPage() {
                 accounts={accounts}
                 selectedAccountId={resolvedSelectedAccountId}
                 expanded={expanded}
-                onToggleExpanded={() => changeListLayout(!expanded)}
                 renderActions={(account) => (
                   <AccountActions {...rowActions} account={account} compact onReauth={() => reauthenticate(account.accountId)} />
                 )}

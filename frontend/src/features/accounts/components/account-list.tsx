@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Maximize2, Minimize2, Plus, Search } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Search } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -38,7 +38,6 @@ export type AccountListProps = {
   showResetCreditBadges?: boolean;
   readOnly?: boolean;
   expanded?: boolean;
-  onToggleExpanded?: () => void;
   renderActions?: (account: AccountSummary) => ReactNode;
 };
 
@@ -53,7 +52,6 @@ export function AccountList({
   showResetCreditBadges = true,
   readOnly = false,
   expanded = false,
-  onToggleExpanded,
   renderActions,
 }: AccountListProps) {
   const { t } = useTranslation();
@@ -133,12 +131,6 @@ export function AccountList({
       </div>
 
       <div className={cn("flex flex-wrap items-center gap-3", readOnly ? "justify-end" : "justify-between")}>
-        {onToggleExpanded && (
-          <Button type="button" variant="outline" size="sm" aria-expanded={expanded} onClick={onToggleExpanded}>
-            {expanded ? <Minimize2 /> : <Maximize2 />}
-            {t(expanded ? "accounts.list.collapse" : "accounts.list.expand")}
-          </Button>
-        )}
         {readOnly ? null : (
           <Button
             type="button"

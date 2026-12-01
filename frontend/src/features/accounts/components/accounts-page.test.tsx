@@ -151,6 +151,8 @@ describe("AccountsPage", () => {
   it("registers this browser and unsubscribes it after opening Accounts again", async () => {
     const user = userEvent.setup();
     const endpoint = "https://web.push.apple.com/example";
+    let finishSave!: () => void;
+    const pendingSave = new Promise<void>((resolve) => { finishSave = resolve; });
     const saved = vi.fn();
     const removed = vi.fn();
     const subscription = { endpoint, unsubscribe: vi.fn(), toJSON: () => ({ endpoint }) };
@@ -175,6 +177,7 @@ describe("AccountsPage", () => {
       http.get("/api/quota-push/key", () => HttpResponse.json("vapid-key")),
       http.put("/api/quota-push/subscription", async ({ request }) => {
         saved(await request.json());
+        await pendingSave;
         return new HttpResponse(null, { status: 204 });
       }),
       http.delete("/api/quota-push/subscription", async ({ request }) => {
@@ -183,10 +186,14 @@ describe("AccountsPage", () => {
       }),
     );
     mockAccountsQuery([account({})]);
-    const checkbox = () => screen.getByRole("checkbox", { name: "Desktop alerts at 10% intervals" });
+    const checkbox = () => screen.getByRole("checkbox", { name: "Quota threshold alerts" });
     const view = render(<MemoryRouter><AccountsPage /></MemoryRouter>);
     await waitFor(() => expect(checkbox()).toBeEnabled());
-    await user.click(checkbox());
+    await user.click(screen.getByText("Quota threshold alerts"));
+    expect(Notification.requestPermission).toHaveBeenCalledOnce();
+    expect(checkbox()).toBeDisabled();
+    expect(screen.getByText("Loading...", { selector: "[role=status] .sr-only" })).toBeInTheDocument();
+    finishSave();
     await waitFor(() => expect(checkbox()).toBeChecked());
     expect(manager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: "vapid-key" });
     expect(saved).toHaveBeenCalledWith({ endpoint });
