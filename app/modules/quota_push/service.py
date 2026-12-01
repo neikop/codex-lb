@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 
 import aiohttp
@@ -19,11 +18,12 @@ from app.db.session import get_background_session
 from app.modules.accounts.mappers import build_account_summaries
 from app.modules.accounts.repository import AccountsRepository
 from app.modules.dashboard_roles.service import resolve_role_grants
+from app.modules.quota_push.milestones import Totals, notification
+from app.modules.quota_push.telegram import deliver_telegram, destination_path
 from app.modules.quota_push.web_push import BrowserSubscription, send_push
 from app.modules.usage.repository import UsageRepository
 
 logger = logging.getLogger(__name__)
-type Totals = tuple[float | None, float | None]
 
 
 async def remaining(session: AsyncSession) -> Totals:
@@ -105,16 +105,6 @@ async def subscribe(session: AsyncSession, sub: BrowserSubscription, principal: 
     await session.commit()
 
 
-def notification(before: Totals, after: Totals) -> str | None:
-    changes = {}
-    for window, previous, current in zip(("5h", "Weekly"), before, after, strict=True):
-        if previous is None or current is None:
-            continue
-        if any(previous < mark <= current or current <= mark < previous for mark in range(10, 100, 10)):
-            changes[window] = [previous, current]
-    return json.dumps(changes) if changes else None
-
-
 async def _deliver(client: aiohttp.ClientSession, row: QuotaPushSubscription, totals: Totals) -> None:
     before = (row.primary, row.weekly)
     if before == totals:
@@ -143,7 +133,8 @@ async def _deliver(client: aiohttp.ClientSession, row: QuotaPushSubscription, to
 async def deliver_quota_alerts() -> None:
     async with get_background_session() as session:
         rows = list(await session.scalars(select(QuotaPushSubscription)))
-        if not rows:
+        telegram_enabled = destination_path().is_file()
+        if not rows and not telegram_enabled:
             return
         totals = await remaining(session)
         session.expunge_all()
@@ -156,3 +147,8 @@ async def deliver_quota_alerts() -> None:
                 if isinstance(result, Exception):
                     # Provider exceptions may contain private subscription URLs.
                     logger.warning("Quota notification delivery failed (%s)", type(result).__name__)
+    if telegram_enabled:
+        try:
+            await deliver_telegram(totals)
+        except Exception as exc:
+            logger.warning("Telegram quota delivery failed (%s)", type(exc).__name__)

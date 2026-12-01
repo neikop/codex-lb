@@ -1,0 +1,1 @@
+- [x] Implement Telegram delivery and validate the independent channel lifecycle.

@@ -135,3 +135,34 @@ async def test_revoked_subscription_is_removed_before_delivery(async_client, mon
     await service.deliver_quota_alerts()
     authorized.assert_awaited_once()
     send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_telegram_quota_without_subscribed_browser(async_client, tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from app.core.crypto import TokenEncryptor
+    from app.modules.quota_push import telegram
+
+    config = tmp_path / "quota-telegram.enc"
+    config.write_bytes(TokenEncryptor().encrypt('{"token":"test","chat_id":123}'))
+    monkeypatch.setattr(service, "destination_path", lambda: config)
+    monkeypatch.setattr(telegram, "destination_path", lambda: config)
+    sample = AsyncMock(side_effect=[(94, 12), (78, 90), (78, 90)])
+    monkeypatch.setattr(service, "remaining", sample)
+    session = MagicMock()
+    client = session.return_value.__aenter__.return_value
+    client.post = MagicMock()
+    response = client.post.return_value.__aenter__.return_value
+    response.status = 200
+    response.json = AsyncMock(return_value={"ok": True, "result": {"message_id": 1}})
+    monkeypatch.setattr(telegram.aiohttp, "ClientSession", session)
+
+    await service.deliver_quota_alerts()
+    await service.deliver_quota_alerts()
+    await service.deliver_quota_alerts()
+    client.post.assert_called_once()
+    assert client.post.call_args.kwargs["json"] == {
+        "chat_id": 123,
+        "text": "Codex LB · Quota\n5h: 94.0% → 78.0%\nWeekly: 12.0% → 90.0%",
+    }
