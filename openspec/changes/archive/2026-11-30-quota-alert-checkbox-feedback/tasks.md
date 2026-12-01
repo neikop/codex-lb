@@ -1,0 +1,1 @@
+- [x] Update the control and verify its interaction during a pending subscription request.
