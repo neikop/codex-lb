@@ -3984,8 +3984,10 @@ class _HTTPBridgeRequestSubmitMixin:
                         # is the only account selection can return, so the
                         # exclusion would spin on ``hard_affinity_saturated``
                         # until the bridge request budget ran out.
-                        if model_fallback_replay or _http_bridge_accepted_replay_may_exclude_account(
-                            request_state, session
+                        if (
+                            model_fallback_replay
+                            or request_state.try_alternate_after_long_capacity_wait
+                            or _http_bridge_accepted_replay_may_exclude_account(request_state, session)
                         ):
                             request_state.excluded_account_ids.add(session.account.id)
             if session.account.id in request_state.excluded_account_ids:

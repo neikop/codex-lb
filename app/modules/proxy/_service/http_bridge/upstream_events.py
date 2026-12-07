@@ -19,6 +19,8 @@ from app.core.clients.proxy import (  # noqa: F401
     _as_image_fetch_session,
     _inline_content_images,
     _inline_input_image_urls,
+    _retry_after_seconds_from_header,
+    _safe_retry_after_header,
     _ws_transport_payload_budget_bytes,
     filter_inbound_headers,
     pop_compact_timeout_overrides,
@@ -138,6 +140,7 @@ from app.modules.proxy._service.http_bridge.service_stubs import (
     _websocket_owner_pinned_quota_error_code,
     _websocket_precreated_auth_error_code,
     _websocket_precreated_retry_error_code,
+    _websocket_request_text_is_account_neutral_fresh_replay,
     _websocket_response_id,
 )
 from app.modules.proxy._service.observability import (
@@ -1017,6 +1020,36 @@ def _relinquish_http_bridge_capacity_wait_ownership(
     request_state.terminal_settlement_phase = "claimed"
     if request_state not in claimed_terminal_request_states:
         claimed_terminal_request_states.append(request_state)
+
+
+def _should_try_alternate_for_capacity_wait(
+    session: _HTTPBridgeSession,
+    request_state: _WebSocketRequestState,
+    event_type: str | None,
+    payload: dict[str, JsonValue] | None,
+) -> bool:
+    if (
+        payload is None
+        or request_state.response_id is None
+        or session.affinity.codex_session_source != "thread_header"
+        or request_state.previous_response_id is not None
+        or request_state.operation_id is not None
+        or request_state.hard_continuity_anchor
+        or request_state.file_required_preferred_account
+        or request_state.replay_required_account_id is not None
+    ):
+        return False
+    envelope = payload.get("response") if event_type == "response.failed" else payload
+    error = envelope.get("error") if isinstance(envelope, dict) else None
+    headers = error.get("headers") if isinstance(error, dict) else None
+    if not isinstance(headers, dict):
+        return False
+    seconds = _retry_after_seconds_from_header(_safe_retry_after_header(headers))
+    return (
+        seconds is not None
+        and seconds >= 60
+        and _websocket_request_text_is_account_neutral_fresh_replay(request_state.request_text)
+    )
 
 
 async def _wait_before_http_bridge_model_capacity_retry(
@@ -2839,7 +2872,9 @@ class _HTTPBridgeUpstreamEventsMixin:
                     and early_retry_error_code != _ACCOUNT_MODEL_UNSUPPORTED_ERROR_CODE
                     and not is_previous_response_not_found_event
                     and is_upstream_model_capacity_error(error_message)
-                    and _websocket_request_can_replay_before_visible_output(matched_request_state)
+                    and _websocket_request_can_replay_before_visible_output(
+                        matched_request_state, capacity_terminal=True
+                    )
                     and _http_bridge_accepted_capacity_retry_allowed(matched_request_state)
                 )
                 if reserve_terminal_for_model_capacity_retry:
@@ -3293,6 +3328,20 @@ class _HTTPBridgeUpstreamEventsMixin:
         if len(grouped_previous_response_request_states) == 1 and terminal_request_state is None:
             terminal_request_state = grouped_previous_response_request_states[0]
 
+        if (
+            event_type == "response.metadata"
+            and matched_request_state is not None
+            and matched_request_state.response_id is not None
+            and matched_request_state.response_event_count == 2
+            and payload is not None
+            and payload.get("response_id") == matched_request_state.response_id
+            and payload.keys() <= {"type", "sequence_number", "response_id", "metadata"}
+            and isinstance(metadata := payload.get("metadata"), dict)
+            and metadata.keys() == {"openai_chatgpt_moderation_metadata"}
+            and isinstance(metadata["openai_chatgpt_moderation_metadata"], dict)
+        ):
+            matched_request_state.capacity_prelude_has_metadata = True
+
         if not deferred_reasoning_prelude_event:
             if matched_request_state is terminal_request_state:
                 _record_response_event(matched_request_state, event_type, now=clock.monotonic())
@@ -3433,6 +3482,10 @@ class _HTTPBridgeUpstreamEventsMixin:
             payload=payload,
         )
         retry_error_message = _websocket_event_error_message(event_type, payload)
+        if retry_error_code in {"server_is_overloaded", "overloaded_error"} and status_request_state is not None:
+            status_request_state.try_alternate_after_long_capacity_wait = _should_try_alternate_for_capacity_wait(
+                session, status_request_state, event_type, payload
+            )
         # An accepted anchored request waits only when the pre-created retry
         # can actually re-send it (proxy-injected anchor); a client-supplied
         # anchor falls through to the transparent-code branch, which forwards
@@ -3443,7 +3496,7 @@ class _HTTPBridgeUpstreamEventsMixin:
             and not is_previous_response_not_found_event
             and status_request_state is not None
             and is_upstream_model_capacity_error(retry_error_message)
-            and _websocket_request_can_replay_before_visible_output(status_request_state)
+            and _websocket_request_can_replay_before_visible_output(status_request_state, capacity_terminal=True)
             and _http_bridge_accepted_capacity_retry_allowed(status_request_state)
         )
         if (
@@ -3521,14 +3574,17 @@ class _HTTPBridgeUpstreamEventsMixin:
                 ):
                     await _release_http_bridge_model_capacity_retry_admission(status_request_state)
                     status_request_state.awaiting_response_created = True
-                retry_after_wait = await _wait_before_http_bridge_model_capacity_retry(
-                    status_request_state,
-                    emit_keepalives=not status_request_state.propagate_http_errors,
-                    error_message=retry_error_message,
-                    cancel_when_detached=True,
-                    signal_startup_wait=not accepted_lifecycle_replay,
-                    scheduler=scheduler,
-                    clock=clock,
+                retry_after_wait = (
+                    status_request_state.try_alternate_after_long_capacity_wait
+                    or await _wait_before_http_bridge_model_capacity_retry(
+                        status_request_state,
+                        emit_keepalives=not status_request_state.propagate_http_errors,
+                        error_message=retry_error_message,
+                        cancel_when_detached=True,
+                        signal_startup_wait=not accepted_lifecycle_replay,
+                        scheduler=scheduler,
+                        clock=clock,
+                    )
                 )
                 if wait_request_had_event_queue and status_request_state.event_queue is None:
                     retry_after_wait = False

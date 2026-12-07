@@ -1,0 +1,2 @@
+- [x] Recognize native Codex trace UUIDs in replay classification.
+- [x] Verify full conversation delivery on a second account and bound-owner behavior.

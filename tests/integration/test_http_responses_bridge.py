@@ -17883,10 +17883,17 @@ class _AcceptedOutputFreeCapacityErrorUpstreamWebSocket(_FakeBridgeUpstreamWebSo
                 "response": {"id": response_id, "object": "response", "status": "in_progress"},
             },
             {
+                "type": "response.metadata",
+                "response_id": response_id,
+                "metadata": {"openai_chatgpt_moderation_metadata": {}},
+            },
+            {
                 "type": "error",
+                "response_id": response_id,
                 "error": {
                     "type": "service_unavailable_error",
                     "code": self.error_code,
+                    "headers": {"retry-after": "60", "retry-after-ms": "60000"},
                     "message": self.error_message,
                 },
             },
@@ -18037,9 +18044,13 @@ async def test_backend_responses_http_bridge_retries_accepted_output_free_capaci
     terminal ``error``. The bridge must retry on another account while the
     client observes a single response lifecycle."""
     _install_bridge_settings(monkeypatch, enabled=True)
-    # The selected-model capacity message goes through the bounded capacity
-    # wait; keep it to milliseconds instead of the 30s production default.
-    monkeypatch.setattr(http_bridge_upstream_events_module, "_ACCOUNT_SELECTION_RECOVERY_DEFAULT_SLEEP_SECONDS", 0.01)
+
+    async def unexpected_capacity_wait(*args, **kwargs):
+        raise AssertionError("a portable long-delay retry should select another account immediately")
+
+    monkeypatch.setattr(
+        http_bridge_upstream_events_module, "_wait_before_http_bridge_model_capacity_retry", unexpected_capacity_wait
+    )
     first_account_id = await _import_account(
         async_client,
         "acc_http_bridge_accepted_capacity_a",
@@ -18064,19 +18075,32 @@ async def test_backend_responses_http_bridge_retries_accepted_output_free_capaci
         upstreams=[failing_upstream, retry_upstream],
     )
 
+    history = [
+        {"role": "user", "content": "Check the booking status."},
+        {"type": "function_call", "call_id": "call_booking", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "call_booking", "output": "confirmed"},
+    ]
     events = await _collect_sse_events(
         async_client,
         "/backend-api/codex/responses",
+        headers={"thread-id": "native-capacity-thread"},
         json_body={
             "model": "gpt-5.1",
             "instructions": "Return exactly OK.",
-            "input": "retry-accepted-capacity",
+            "input": history,
+            "client_metadata": {
+                "session_id": "00000000-0000-7000-8000-000000000001",
+                "thread_id": "00000000-0000-7000-8000-000000000002",
+                "turn_id": "00000000-0000-7000-8000-000000000003",
+                "root_turn_id": "00000000-0000-7000-8000-000000000004",
+            },
             "prompt_cache_key": "accepted-capacity-retry-key",
             "stream": True,
         },
     )
 
-    _assert_single_response_lifecycle_completed(events)
+    response_id = _assert_single_response_lifecycle_completed(events)
+    assert [event["response_id"] for event in events if event["type"] == "response.metadata"] == [response_id]
     # Retried on ANOTHER account: the failing account is excluded from the
     # replacement selection and the second connect carries the other account.
     assert connect_account_ids == ["acc_http_bridge_accepted_capacity_a", "acc_http_bridge_accepted_capacity_b"]
@@ -18084,7 +18108,11 @@ async def test_backend_responses_http_bridge_retries_accepted_output_free_capaci
     assert second_account.id not in selection_exclusions[-1]
     assert len(failing_upstream.sent_text) == 1
     assert len(retry_upstream.sent_text) == 1
-    assert json.loads(retry_upstream.sent_text[0])["input"] == json.loads(failing_upstream.sent_text[0])["input"]
+    first_body = json.loads(failing_upstream.sent_text[0])
+    retry_body = json.loads(retry_upstream.sent_text[0])
+    assert retry_body["model"] == first_body["model"] == "gpt-5.1"
+    assert retry_body["input"] == first_body["input"] == history
+    assert "previous_response_id" not in retry_body
     assert failing_upstream.closed is True
 
 

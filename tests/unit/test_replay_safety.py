@@ -2395,6 +2395,7 @@ def test_full_resend_tool_loop_manifest_rejects_call_id_reused_from_unsupported_
         },
         {"input": [], "text": {"format": {"type": "stored_template", "template_id": "tmpl_account_a"}}},
         {"input": [], "client_metadata": {"future_account_handle": "acct-A"}},
+        {"input": [], "client_metadata": {"thread_id": "resp_owned_by_A"}},
         {"input": [], "container_id": "container_1"},
         {"input": [], "future_state": {"vector_store_id": "vs_1"}},
         {"input": [], "future": {"file_id": "file_1"}},

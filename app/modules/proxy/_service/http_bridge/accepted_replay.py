@@ -77,7 +77,7 @@ def _websocket_accepted_replay_candidate(
     """
     if has_other_pending_requests:
         return False
-    if not _websocket_request_is_accepted_lifecycle_only(request_state):
+    if not _websocket_request_is_accepted_lifecycle_only(request_state, capacity_terminal=True):
         return False
     if not request_state.request_text or request_state.replay_count != 0:
         return False
@@ -328,4 +328,5 @@ async def _stage_websocket_request_state_for_replay(
     request_state.awaiting_response_created = True
     request_state.response_id = None
     request_state.response_event_count = 0
+    request_state.capacity_prelude_has_metadata = False
     return True

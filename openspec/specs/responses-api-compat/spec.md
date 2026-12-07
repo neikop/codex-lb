@@ -11015,6 +11015,7 @@ For direct Responses WebSocket requests and HTTP bridge requests using the share
 - **WHEN** an upstream response ends with `response.incomplete` and reason `max_output_tokens`
 - **THEN** the log remains status `error` with that reason
 
+
 ### Requirement: Continue eligible transcript backlog persistence
 
 Background HTTP bridge transcript persistence MUST continue processing eligible queued events after a bounded pass without waiting for new events or another flush interval. Each pass MUST give every eligible operation a bounded batch opportunity before revisiting an operation. Terminal persistence, owner fencing, queue limits, failure settlement and shutdown cancellation guarantees MUST remain unchanged.
@@ -11078,3 +11079,26 @@ ownership, and replay safety requirements MUST remain enforced.
 
 - **WHEN** an upstream limit error omits reset metadata or supplies invalid values, including JSON booleans
 - **THEN** existing Retry-After or fallback cooldown behavior applies without a secondary parsing failure
+
+### Requirement: Capacity recovery after informational response metadata
+
+For an accepted HTTP bridge response, a matching response.metadata event containing only moderation metadata SHALL remain visible and SHALL NOT by itself disqualify the turn from the existing output-free capacity replay. Account ownership, tool state, replay budget and output checks SHALL continue to apply. Transport disconnects SHALL retain their existing replay rules.
+
+#### Scenario: Portable response rejected after metadata
+
+- **WHEN** a portable request receives response.created, response.in_progress, informational response metadata and an explicit capacity refusal before any model output
+- **THEN** the bridge SHALL retry using the existing account failover path and preserve one client response lifecycle.
+
+### Requirement: Native Codex trace UUIDs on portable retries
+
+The proxy SHALL accept canonical UUID strings in the session_id, thread_id, turn_id and root_turn_id fields of client_metadata when checking fresh requests for cross-account replay. All other metadata and ownership checks SHALL still apply.
+
+#### Scenario: Capacity rejection with a tool result in context
+
+- **WHEN** an eligible request carries native trace UUIDs, a tool call and its result, and its account returns an output-free capacity error with a retry hint of at least 60 seconds
+- **THEN** the HTTP bridge SHALL replay the full request on an eligible alternate account under the same model and preserve one downstream response lifecycle.
+
+#### Scenario: Native thread locality on a long capacity wait
+
+- **WHEN** an accepted, self-contained native thread request without an operation or owner pin receives an explicit overload delay of at least 60 seconds
+- **THEN** replacement selection SHALL exclude the refusing account for one attempt, resolve the thread's legacy owner normally and stop if no eligible alternate can be selected.

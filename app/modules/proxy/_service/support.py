@@ -1248,6 +1248,8 @@ class _WebSocketRequestState:
     upstream_error_code_override: str | None = None
     error_http_status_override: int | None = None
     response_event_count: int = 0
+    capacity_prelude_has_metadata: bool = False
+    try_alternate_after_long_capacity_wait: bool = False
     last_upstream_activity_at: float | None = None
     upstream_model_output_seen: bool = False
     # Terminal WebSocket error sanitization records continuity telemetry once;
@@ -1739,6 +1741,7 @@ def _websocket_request_can_replay_before_visible_output(
     request_state: _WebSocketRequestState,
     *,
     allow_clean_close_retry: bool = False,
+    capacity_terminal: bool = False,
 ) -> bool:
     if not request_state.request_text:
         return False
@@ -1782,26 +1785,23 @@ def _websocket_request_can_replay_before_visible_output(
     precreated_pending = request_state.response_id is None and request_state.awaiting_response_created
     if precreated_pending and request_state.previous_response_id is not None and not has_retry_safe_fresh_payload:
         return False
-    accepted_lifecycle_only_pending = _websocket_request_is_accepted_lifecycle_only(request_state) and (
-        request_state.previous_response_id is None or has_retry_safe_fresh_payload
-    )
+    accepted_lifecycle_only_pending = _websocket_request_is_accepted_lifecycle_only(
+        request_state, capacity_terminal=capacity_terminal
+    ) and (request_state.previous_response_id is None or has_retry_safe_fresh_payload)
     if precreated_pending and request_state.response_event_count > 0:
         return False
     return precreated_pending or accepted_lifecycle_only_pending
 
 
-def _websocket_request_is_accepted_lifecycle_only(request_state: _WebSocketRequestState) -> bool:
+def _websocket_request_is_accepted_lifecycle_only(
+    request_state: _WebSocketRequestState, *, capacity_terminal: bool = False
+) -> bool:
     """Return whether upstream accepted the request without producing any output.
 
     True only while the accepted response consists of its lifecycle prelude:
-    ``response.created`` and optionally ``response.in_progress``. In the
-    Responses protocol every other counted ``response.*`` event follows
-    ``response.output_item.added``, which is a model-output event
-    (``_MODEL_OUTPUT_EVENT_TYPES``) that both the HTTP bridge and the direct
-    websocket relay record in ``upstream_model_output_seen``, so "at most two
-    counted events and no output marker" is equivalent to "lifecycle only"
-    even when upstream skips ``response.in_progress``. A buffered reasoning
-    prelude or a pending tool call disqualifies the request. Such a turn has
+    ``response.created`` and optionally ``response.in_progress``. An explicit
+    capacity refusal can also follow the bridge metadata-only prelude. A
+    buffered reasoning prelude or pending tool call disqualifies the request. Such a turn has
     no client-observable or conversational side effect, which is what makes
     its single-lifecycle replay safe.
 
@@ -1813,7 +1813,10 @@ def _websocket_request_is_accepted_lifecycle_only(request_state: _WebSocketReque
     """
     if request_state.response_id is None or request_state.awaiting_response_created:
         return False
-    if not 1 <= request_state.response_event_count <= 2:
+    lifecycle_events = request_state.response_event_count
+    if capacity_terminal and request_state.capacity_prelude_has_metadata:
+        lifecycle_events -= 1
+    if not 1 <= lifecycle_events <= 2:
         return False
     if request_state.downstream_visible or request_state.upstream_model_output_seen:
         return False
