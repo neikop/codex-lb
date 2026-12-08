@@ -1,0 +1,2 @@
+- [x] Show equivalent counts and pool percentages.
+- [x] Verify aggregation, frontend types and specs.

@@ -1,0 +1,2 @@
+- [x] Persist the list layout and restore it on entry.
+- [x] Verify both layouts across page remounts.

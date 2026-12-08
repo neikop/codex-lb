@@ -4240,3 +4240,31 @@ The Accounts import dialog SHALL accept one or more auth.json files and send the
 
 - **WHEN** an import is pending
 - **THEN** the file input and submit action remain disabled
+
+### Requirement: Expanded Accounts list
+The Accounts page SHALL allow operators to expand and collapse its list while retaining search, filter, sort and selection. The expanded list SHALL display account label, email, plan, stored creation date and remaining five-hour and weekly quotas, respecting identity privacy and representing unavailable quotas as unknown. The accounts summary API SHALL expose the stored creation timestamp as `createdAt`.
+
+#### Scenario: Manage an account from the list
+- **WHEN** an operator expands the list and uses pause or resume, routing policy, reset credit, deletion or reauthentication on a displayed account
+- **THEN** the operation MUST target that account with existing permission, status and confirmation safeguards
+
+### Requirement: Accounts list layout preference
+The Accounts page SHALL remember the most recently chosen expanded or collapsed layout across reloads and sign-ins in the same browser profile and origin. It SHALL initially use the collapsed layout when no saved preference exists.
+
+#### Scenario: Return to Accounts
+- **WHEN** the operator expands the list and returns after reloading or signing in again
+- **THEN** the list opens expanded until the operator selects the detail layout.
+
+### Requirement: Accounts header quota totals
+For each five-hour and weekly window, the Accounts header SHALL divide the sum of reported remaining percentages by 100 to show full-account equivalents alongside the total account count. It SHALL color the percentage of the complete pool green from 70%, amber from 30%, and red below 30%. A window with no reported values SHALL display an unavailable value.
+
+#### Scenario: Totals span multiple accounts
+- **WHEN** ten accounts together report 300% remaining for a window
+- **THEN** both layouts show 3/10 and 30% for that window.
+
+### Requirement: Account identity follows current session access
+When account identity visibility changes, the frontend SHALL discard cached account lists, overview data and request logs from the previous visibility level and refetch active views.
+
+#### Scenario: Admin signs in after browsing as a guest
+- **WHEN** a guest with cached masked accounts signs in with account write permission
+- **THEN** the open view retrieves the admin account identities without waiting for a reload or polling interval.

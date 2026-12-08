@@ -259,6 +259,7 @@ def _account_to_summary(
 
     return AccountSummary(
         account_id=account.id,
+        created_at=account.created_at,
         chatgpt_account_id=None if redact_identity else account.chatgpt_account_id,
         email=email,
         alias=account.alias,
