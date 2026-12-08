@@ -142,6 +142,7 @@ function ManualCallbackInputBody({
 export type OauthDialogProps = {
   open: boolean;
   state: OAuthState;
+  accountEmail?: string | null;
   onOpenChange: (open: boolean) => void;
   onStart: (method?: "browser" | "device") => Promise<void>;
   onComplete: () => Promise<void>;
@@ -152,6 +153,7 @@ export type OauthDialogProps = {
 export function OauthDialog({
   open,
   state,
+  accountEmail,
   onOpenChange,
   onStart,
   onManualCallback,
@@ -159,6 +161,12 @@ export function OauthDialog({
 }: OauthDialogProps) {
   const { t } = useTranslation();
   const [selectedMethod, setSelectedMethod] = useState<"browser" | "device">("browser");
+  let authorizationUrl = state.authorizationUrl;
+  if (authorizationUrl && accountEmail) {
+    const url = new URL(authorizationUrl);
+    url.searchParams.set("login_hint", accountEmail);
+    authorizationUrl = url.href;
+  }
   const stage = getStage(state);
   const browserRefreshInProgress = stage === "browser" && state.status === "starting";
 
@@ -266,10 +274,10 @@ export function OauthDialog({
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   <span>{t("accounts.oauth.generatingLink")}</span>
                 </div>
-              ) : state.authorizationUrl ? (
+              ) : authorizationUrl ? (
                 <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2">
-                  <p className="min-w-0 flex-1 truncate font-mono text-xs">{state.authorizationUrl}</p>
-                  <CopyButton text={state.authorizationUrl} />
+                  <p className="min-w-0 flex-1 truncate font-mono text-xs">{authorizationUrl}</p>
+                  <CopyButton text={authorizationUrl} />
                 </div>
               ) : null}
               <p className="text-xs text-muted-foreground">
@@ -373,13 +381,13 @@ export function OauthDialog({
               >
                 {t("accounts.oauth.changeMethod")}
               </Button>
-              {state.authorizationUrl && !browserRefreshInProgress ? (
+              {authorizationUrl && !browserRefreshInProgress ? (
                 <Button
                   type="button"
                   className="cursor-pointer disabled:cursor-not-allowed"
                   asChild
                 >
-                  <a href={state.authorizationUrl} target="_blank" rel="noreferrer">
+                  <a data-codex-lb-oauth="" href={authorizationUrl} target="_blank" rel="noreferrer">
                     <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
                     {t("accounts.oauth.openSignInPage")}
                   </a>

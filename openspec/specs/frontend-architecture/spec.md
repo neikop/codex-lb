@@ -3,7 +3,9 @@
 ## Purpose
 
 Define dashboard surface contracts so settings, account management, and operational views stay coherent across the SPA.
+
 ## Requirements
+
 ### Requirement: Settings page
 
 The Settings page SHALL include sections for: routing settings (sticky threads,
@@ -4241,12 +4243,24 @@ The Accounts import dialog SHALL accept one or more auth.json files and send the
 - **WHEN** an import is pending
 - **THEN** the file input and submit action remain disabled
 
+### Requirement: Browser reauthentication identifies the target account
+The Accounts dashboard SHALL expose the browser authorization link with a login_hint query parameter containing the reauthentication target email when available. Display, copy and navigation SHALL use the same URL.
+
+#### Scenario: Reauthenticate an account
+- **WHEN** an operator starts browser reauthentication for an account with an email
+- **THEN** the link includes its email and preserves the OAuth flow parameters
+
+#### Scenario: Add an account
+- **WHEN** an operator starts browser authorization without a target account
+- **THEN** the dashboard uses the provider URL unchanged
+
 ### Requirement: Expanded Accounts list
 The Accounts page SHALL allow operators to expand and collapse its list while retaining search, filter, sort and selection. The expanded list SHALL display account label, email, plan, stored creation date and remaining five-hour and weekly quotas, respecting identity privacy and representing unavailable quotas as unknown. The accounts summary API SHALL expose the stored creation timestamp as `createdAt`.
 
 #### Scenario: Manage an account from the list
 - **WHEN** an operator expands the list and uses pause or resume, routing policy, reset credit, deletion or reauthentication on a displayed account
 - **THEN** the operation MUST target that account with existing permission, status and confirmation safeguards
+- **AND** reauthentication MUST use the targeted account's login hint.
 
 ### Requirement: Accounts list layout preference
 The Accounts page SHALL remember the most recently chosen expanded or collapsed layout across reloads and sign-ins in the same browser profile and origin. It SHALL initially use the collapsed layout when no saved preference exists.

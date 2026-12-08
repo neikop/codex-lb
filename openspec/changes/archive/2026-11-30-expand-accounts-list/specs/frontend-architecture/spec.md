@@ -6,3 +6,4 @@ The Accounts page SHALL allow operators to expand and collapse its list while re
 #### Scenario: Manage an account from the list
 - **WHEN** an operator expands the list and uses pause or resume, routing policy, reset credit, deletion or reauthentication on a displayed account
 - **THEN** the operation MUST target that account with existing permission, status and confirmation safeguards
+- **AND** reauthentication MUST use the targeted account's login hint.
