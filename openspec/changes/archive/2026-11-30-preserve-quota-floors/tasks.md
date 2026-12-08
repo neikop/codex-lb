@@ -1,0 +1,3 @@
+- [x] Apply preserve quota floors to account selection.
+- [x] Add regression coverage for primary and weekly floors and bypassed standard quota.
+- [x] Validate the OpenSpec change and run focused balancer tests.
