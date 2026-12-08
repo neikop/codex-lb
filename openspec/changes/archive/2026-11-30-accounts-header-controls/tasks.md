@@ -1,0 +1,1 @@
+- [x] Move the controls and verify expansion and notification interactions.

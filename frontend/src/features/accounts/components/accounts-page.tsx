@@ -1,3 +1,4 @@
+import { Maximize2, Minimize2 } from "lucide-react";
 import { Suspense, lazy, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
@@ -27,9 +28,10 @@ import {
 import { useOauth } from "@/features/accounts/hooks/use-oauth";
 import { useSettings, useUpstreamProxyAdmin } from "@/features/settings/hooks/use-settings";
 import { useAccountQuotaDisplayStore } from "@/hooks/use-account-quota-display";
-import { quotaTextColor } from "@/utils/account-status";
-import { formatPercentNullable } from "@/utils/formatters";
-import type { AccountSummary, AccountAuthExportResponse } from "@/features/accounts/schemas";
+import { Button } from "@/components/ui/button";
+import { QuotaAlertControl } from "@/features/accounts/components/quota-alert-control";
+import { AccountQuotaTotals } from "@/features/accounts/components/account-quota-totals";
+import type { AccountAuthExportResponse } from "@/features/accounts/schemas";
 import { usePermission } from "@/features/auth/hooks/use-auth";
 import { getErrorMessageOrNull } from "@/utils/errors";
 
@@ -51,30 +53,6 @@ function readAccountSortMode(): AccountSortMode {
 }
 
 const LIST_EXPANDED_KEY = "codex-lb-accounts-list-expanded";
-
-function QuotaTotal({ accounts, window, label }: {
-  accounts: AccountSummary[];
-  window: "primaryRemainingPercent" | "secondaryRemainingPercent";
-  label: string;
-}) {
-  let total: number | null = null;
-  for (const account of accounts) {
-    const remaining = account.usage?.[window];
-    if (remaining != null) total = (total ?? 0) + remaining;
-  }
-  const percent = total === null ? null : total / accounts.length;
-  return (
-    <div className="flex items-baseline gap-2">
-      <dt>{label}</dt>
-      <dd className="flex items-baseline gap-1.5 font-semibold tabular-nums">
-        {total === null ? "--" : `${Number((total / 100).toFixed(2))}/${accounts.length}`}
-        {percent !== null && (
-          <span className={quotaTextColor(percent)}>{formatPercentNullable(percent, 1)}</span>
-        )}
-      </dd>
-    </div>
-  );
-}
 
 export function AccountsPage() {
   const { t } = useTranslation();
@@ -238,17 +216,27 @@ export function AccountsPage() {
 
   return (
     <div className="animate-fade-in-up space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+      <header className="flex items-start justify-between gap-6">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight">{t("accounts.page.title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t("accounts.page.subtitle")}</p>
         </div>
-        <div role="group" aria-label={t("accounts.page.totalRemaining")}>
-          <p className="text-xs text-muted-foreground">{t("accounts.page.totalRemaining")}</p>
-          <dl className="mt-1 flex gap-5 text-sm">
-            <QuotaTotal accounts={accounts} window="primaryRemainingPercent" label="5h" />
-            <QuotaTotal accounts={accounts} window="secondaryRemainingPercent" label={t("common.quota.weekly")} />
-          </dl>
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <div className="flex items-center gap-2">
+            <QuotaAlertControl />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              aria-label={t(expanded ? "accounts.list.collapse" : "accounts.list.expand")}
+              aria-expanded={expanded}
+              title={t(expanded ? "accounts.list.collapse" : "accounts.list.expand")}
+              onClick={() => changeListLayout(!expanded)}
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          </div>
+          <AccountQuotaTotals accounts={accounts} />
         </div>
       </header>
 
@@ -275,7 +263,6 @@ export function AccountsPage() {
                 accounts={accounts}
                 selectedAccountId={resolvedSelectedAccountId}
                 expanded={expanded}
-                onToggleExpanded={() => changeListLayout(!expanded)}
                 renderActions={(account) => (
                   <AccountActions {...rowActions} account={account} compact onReauth={() => reauthenticate(account.accountId)} />
                 )}

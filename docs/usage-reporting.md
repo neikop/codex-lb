@@ -11,6 +11,11 @@ For direct Codex traffic over HTTP or WebSocket, the reported buckets have these
 
 ## Dashboard
 
+On **Accounts**, select **Quota alerts** and grant browser notification permission to receive a desktop alert when total remaining 5h or weekly quota crosses a milestone from 10% to 90% in either direction. Once enabled on HTTPS or localhost, Web Push works with the Accounts tab closed. The Codex LB service must remain running and be able to reach the browser’s push provider. Notifications include both windows, showing the previous and current percentages for changes, even after the dashboard session expires. Opening Accounts or registering a new subscription requires dashboard access. Turn off the checkbox to unsubscribe that browser. [Quota presentation specification](../openspec/specs/account-quota-presentation/spec.md)
+
+For a personal Telegram copy of quota alerts, pipe a JSON object containing the bot `token` and a positive private `chat_id` to `python -m app.modules.quota_push.telegram` inside the service container. Start a DM with the bot first. The command stores the configuration encrypted in the service data directory. The monitor sends one message per sampled milestone change regardless of browser subscriptions. The first sample is silent. Remove `quota-telegram.enc` to stop Telegram delivery.
+
+
 The **Request Logs** token cell shows total tokens, with reported cached-input and reasoning counts underneath. Open **Details** to see the exact reported reasoning count and its relationship to output tokens.
 
 The **Reports** page shows the reported reasoning total for the selected date range and filters. Its coverage count states how many requests supplied a reasoning value. The daily breakdown and CSV export include the same reasoning field.

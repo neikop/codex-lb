@@ -1,0 +1,1 @@
+- [x] Separate the two controls and verify caption activation and pending feedback.
